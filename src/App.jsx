@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Droplet, Truck, Users, Receipt, Plus, Check, X,
-  ChevronRight, LogOut, CreditCard, Banknote,
+  ChevronRight, ChevronLeft, LogOut, CreditCard, Banknote,
   HandCoins, AlertCircle, Search, Edit2, Trash2,
   ArrowLeft, Lock, ClipboardList, CheckCircle2, Circle, BarChart3,
   UserCog, MessageCircle, MapPin, Save, Minus, Settings2,
-  Home as HomeIcon, WifiOff, Download, Boxes, CalendarDays
+  Home as HomeIcon, WifiOff, Download, Boxes, CalendarDays,
+  TrendingUp, PieChart, Printer, UserPlus
 } from "lucide-react";
 import {
   collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, increment
@@ -132,6 +133,16 @@ import {
   createRemitoFrioCalor,
 } from "./remitoFrioCalor";
 import { buildClientCalendarReminderUrl } from "./googleCalendarLink";
+import {
+  buildDriverClientMutation,
+  resolveFormDefaultDays,
+} from "./driverClientSave";
+import {
+  buildMonthlyStatsPrintableHtml,
+  computeMonthlyStatistics,
+  getNewClientsForDate,
+  getPreviousMonthPeriod,
+} from "./monthlyStatistics";
 
 /* ============================================================
    TOKENS DE DISEÑO
@@ -2187,6 +2198,7 @@ function AdminApp({ db, mutate, onLogout, offline }) {
 
   const tabs = [
     { key: "inicio", label: "Inicio", icon: BarChart3 },
+    { key: "estadisticas", label: "Estadísticas", icon: TrendingUp },
     { key: "clientes", label: "Clientes", icon: Users },
     { key: "historial", label: "Recorridos", icon: ClipboardList },
     { key: "stock", label: "Stock", icon: Boxes },
@@ -2219,6 +2231,7 @@ function AdminApp({ db, mutate, onLogout, offline }) {
       />
       <div className="app-content flex-1 overflow-y-auto px-4 py-4">
         {tab === "inicio" && <AdminDashboard db={db} mutate={mutate} />}
+        {tab === "estadisticas" && <AdminEstadisticas db={db} />}
         {tab === "clientes" && <AdminClientes db={db} mutate={mutate} />}
         {tab === "historial" && <AdminHistorial db={db} mutate={mutate} />}
         {tab === "stock" && <AdminStock db={db} mutate={mutate} />}
@@ -2226,14 +2239,19 @@ function AdminApp({ db, mutate, onLogout, offline }) {
         {tab === "suscripciones" && <AdminSuscripciones db={db} mutate={mutate} />}
         {tab === "ajustes" && <AdminAjustes db={db} mutate={mutate} />}
       </div>
-      <div className="bottom-navigation flex-shrink-0 flex" style={{ background: C.surface, borderTop: `1px solid ${C.border}` }}>
+      <div className="bottom-navigation flex-shrink-0 flex overflow-x-auto" style={{ background: C.surface, borderTop: `1px solid ${C.border}` }}>
         {tabs.map((t) => {
           const active = tab === t.key;
           const Icon = t.icon;
           return (
-            <button key={t.key} onClick={() => setTab(t.key)} className="flex-1 flex flex-col items-center gap-0.5 py-2.5">
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className="flex-1 flex flex-col items-center gap-0.5 py-2.5 flex-shrink-0"
+              style={{ minWidth: 58 }}
+            >
               <Icon size={18} color={active ? C.primary : C.mutedLight} strokeWidth={active ? 2.4 : 2} />
-              <span className="text-xs font-semibold" style={{ color: active ? C.primary : C.mutedLight }}>{t.label}</span>
+              <span className="text-[11px] font-semibold whitespace-nowrap" style={{ color: active ? C.primary : C.mutedLight }}>{t.label}</span>
             </button>
           );
         })}
@@ -2415,8 +2433,14 @@ function AdminDashboard({ db, mutate }) {
   const [mostrarCalendario, setMostrarCalendario] = useState(false);
   const [mostrarVisitas, setMostrarVisitas] = useState(false);
   const [mostrarAbonos, setMostrarAbonos] = useState(false);
+  const [mostrarNuevosHoy, setMostrarNuevosHoy] = useState(false);
   const [medidorDetalleTipo, setMedidorDetalleTipo] = useState(null);
   const [visitaEditandoId, setVisitaEditandoId] = useState(null);
+
+  const nuevosClientesHoy = useMemo(
+    () => getNewClientsForDate(db.clientes, hoy, db.config.repartidores),
+    [db.clientes, hoy, db.config.repartidores]
+  );
 
   function toggleMedidorDetalle(tipo) {
     setMedidorDetalleTipo((actual) => (actual === tipo ? null : tipo));
@@ -2729,6 +2753,101 @@ function AdminDashboard({ db, mutate }) {
           </div>
         )}
       </div>
+
+      {/* AVISO CLIENTES NUEVOS HOY */}
+      <Card
+        className="mb-4"
+        onClick={() => nuevosClientesHoy.count > 0 && setMostrarNuevosHoy((v) => !v)}
+        style={{
+          background: nuevosClientesHoy.count > 0 ? C.accentSoft : C.surface,
+          border: `1px solid ${nuevosClientesHoy.count > 0 ? C.accent : C.border}`,
+          cursor: nuevosClientesHoy.count > 0 ? "pointer" : "default",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
+              style={{
+                background: nuevosClientesHoy.count > 0 ? C.primary : C.bg,
+              }}
+            >
+              <UserPlus
+                size={17}
+                color={nuevosClientesHoy.count > 0 ? "#fff" : C.muted}
+              />
+            </div>
+            <div className="min-w-0">
+              <div
+                className="text-[10px] font-extrabold uppercase tracking-wide"
+                style={{ color: nuevosClientesHoy.count > 0 ? C.primary : C.muted }}
+              >
+                Clientes nuevos hoy
+              </div>
+              <div className="text-xs font-bold mt-0.5" style={{ color: C.ink }}>
+                {nuevosClientesHoy.count === 0
+                  ? "Hoy todavía no se agregaron clientes nuevos"
+                  : `Hoy sumaste ${nuevosClientesHoy.count} ${
+                      nuevosClientesHoy.count === 1 ? "cliente nuevo" : "clientes nuevos"
+                    }`}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <Badge tone={nuevosClientesHoy.count > 0 ? "accent" : "muted"}>
+              {nuevosClientesHoy.count} hoy
+            </Badge>
+            {nuevosClientesHoy.count > 0 && (
+              <ChevronRight
+                size={18}
+                color={C.primary}
+                style={{
+                  transform: mostrarNuevosHoy ? "rotate(90deg)" : "rotate(0deg)",
+                  transition: "transform 0.2s",
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {mostrarNuevosHoy && nuevosClientesHoy.count > 0 && (
+          <div
+            className="mt-3 pt-2.5 flex flex-col gap-2"
+            onClick={(e) => e.stopPropagation()}
+            style={{ borderTop: `1px solid ${C.accent}` }}
+          >
+            {nuevosClientesHoy.items.map((c) => (
+              <div
+                key={`nuevo-hoy-${c.id}`}
+                className="rounded-xl px-3 py-2 flex items-start justify-between gap-2"
+                style={{ background: C.surface, border: `1px solid ${C.border}` }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-xs truncate">{c.nombre}</div>
+                  <div className="text-[11px] truncate" style={{ color: C.muted }}>
+                    {formatClientAddress(c.direccion, c.departamento)}
+                  </div>
+                  <div className="text-[10px] mt-0.5" style={{ color: C.primary }}>
+                    Cargado por {c.repartidorNombre}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1 justify-end max-w-[140px]">
+                  {c.diasVisita.length === 0 ? (
+                    <Badge tone="muted">Sin día</Badge>
+                  ) : (
+                    c.diasVisita.map((d) => (
+                      <Badge key={`${c.id}-${d}`} tone="accent">
+                        {d.slice(0, 3)}
+                      </Badge>
+                    ))
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <div className="flex items-center justify-between mb-2">
         <div>
@@ -3645,9 +3764,538 @@ function AdminDashboard({ db, mutate }) {
   );
 }
 
+/* ---------- Estadísticas mensuales (admin) ---------- */
+function DeltaBadge({ delta, inverseColor = false }) {
+  const pct = Number(delta?.porcentaje) || 0;
+  const isNeutral = pct === 0;
+  const isPositiveOutcome = inverseColor ? pct <= 0 : pct >= 0;
+  const color = isNeutral ? C.muted : isPositiveOutcome ? C.success : C.danger;
+  const arrow = pct > 0 ? "▲ " : pct < 0 ? "▼ " : "";
+  const sign = pct > 0 ? "+" : "";
+
+  return (
+    <span className="text-[10px] font-extrabold" style={{ color }}>
+      {arrow}
+      {sign}
+      {pct}%
+    </span>
+  );
+}
+
+function AdminEstadisticas({ db }) {
+  const mesActual = hoyISO().slice(0, 7);
+  const [period, setPeriod] = useState(mesActual);
+  const [diaActivo, setDiaActivo] = useState(null);
+
+  const stats = useMemo(
+    () =>
+      computeMonthlyStatistics({
+        period,
+        visitas: db.visitas,
+        gastos: db.gastos,
+        clientes: db.clientes,
+        subscriptions: db.subscriptions || [],
+        repartidores: db.config.repartidores,
+        productos: PRODUCTOS,
+        calcularBultosFn: calcularResumenBultosVendidos,
+      }),
+    [period, db.visitas, db.gastos, db.clientes, db.subscriptions, db.config.repartidores]
+  );
+
+  useEffect(() => {
+    setDiaActivo(null);
+  }, [period]);
+
+  function moverMes(delta) {
+    if (delta === -1) {
+      setPeriod(getPreviousMonthPeriod(period));
+      return;
+    }
+    const [y, m] = period.split("-").map(Number);
+    const next = new Date(y, m - 1 + delta, 1);
+    setPeriod(
+      `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`
+    );
+  }
+
+  function descargarPdfUnaPagina() {
+    const html = buildMonthlyStatsPrintableHtml(stats, {
+      businessName: "Agua Lukas",
+    });
+    const win = window.open("", "_blank");
+    if (win && win.document) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      return;
+    }
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `estadisticas_${stats.period}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  const maxFacturadoDia = Math.max(
+    1,
+    ...stats.serieDiaria.map((d) => d.facturado)
+  );
+  const mejorDia = stats.serieDiaria.reduce(
+    (best, d) => (d.facturado > (best?.facturado || 0) ? d : best),
+    null
+  );
+  const diaDetalle =
+    (diaActivo && stats.serieDiaria.find((d) => d.dia === diaActivo)) ||
+    (mejorDia && mejorDia.facturado > 0 ? mejorDia : null);
+
+  const compMetricas = [
+    { label: "Facturado", act: stats.facturado, ant: stats.anterior.facturado },
+    { label: "Efectivo", act: stats.efectivo, ant: stats.anterior.efectivo },
+    { label: "MP", act: stats.mercadopago, ant: stats.anterior.mercadopago },
+    { label: "Fiado", act: stats.fiadoGenerado, ant: stats.anterior.fiadoGenerado },
+    { label: "Gastos", act: stats.gastosTotal, ant: stats.anterior.gastosTotal },
+  ];
+  const maxComp = Math.max(1, ...compMetricas.flatMap((m) => [m.act, m.ant]));
+
+  const totalMix = Math.max(
+    1,
+    stats.efectivo + stats.mercadopago + stats.fiadoGenerado
+  );
+  const pctEf = Math.round((stats.efectivo / totalMix) * 100);
+  const pctMp = Math.round((stats.mercadopago / totalMix) * 100);
+  const pctFiado = Math.max(0, 100 - pctEf - pctMp);
+
+  const maxProductoBulto = Math.max(
+    1,
+    ...PRODUCTOS.map((p) => stats.bultosPorProducto[p.key] || 0)
+  );
+
+  const kpiCards = [
+    { label: "Facturado", value: formatMoney(stats.facturado), delta: stats.comparacion.facturado },
+    { label: "Efectivo", value: formatMoney(stats.efectivo), delta: stats.comparacion.efectivo },
+    { label: "Mercado Pago", value: formatMoney(stats.mercadopago), delta: stats.comparacion.mercadopago },
+    { label: "Fiado generado", value: formatMoney(stats.fiadoGenerado), delta: stats.comparacion.fiadoGenerado, inverseColor: true },
+    { label: "Gastos", value: formatMoney(stats.gastosTotal), delta: stats.comparacion.gastosTotal, inverseColor: true },
+    { label: "Balance neto", value: formatMoney(stats.balanceNeto), delta: stats.comparacion.balanceNeto },
+    { label: "Bultos vendidos", value: formatearNumeroBultos(stats.totalBultos), delta: stats.comparacion.totalBultos },
+    { label: "Clientes nuevos", value: String(stats.clientesNuevosMes), delta: stats.comparacion.clientesNuevosMes },
+  ];
+
+  return (
+    <div>
+      {/* CABECERA Y SELECTOR DE MES */}
+      <Card className="mb-4">
+        <div className="flex items-start justify-between gap-2 flex-wrap mb-3">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+              Estadísticas mensuales
+            </div>
+            <div className="text-base font-extrabold" style={{ color: C.ink }}>
+              {stats.label}
+            </div>
+            <div className="text-[10px]" style={{ color: C.muted }}>
+              Comparado contra {stats.prevLabel}
+            </div>
+          </div>
+
+          <Btn icon={Printer} size="sm" onClick={descargarPdfUnaPagina}>
+            Descargar PDF (1 página)
+          </Btn>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => moverMes(-1)}
+            aria-label="Mes anterior"
+            className="w-9 h-9 rounded-xl flex items-center justify-center"
+            style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}
+          >
+            <ChevronLeft size={18} />
+          </button>
+
+          <input
+            type="month"
+            value={period}
+            onChange={(e) => e.target.value && setPeriod(e.target.value)}
+            className="flex-1 min-w-[140px] rounded-xl px-3 py-2 text-xs font-bold outline-none"
+            style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}
+          />
+
+          <button
+            type="button"
+            onClick={() => moverMes(1)}
+            aria-label="Mes siguiente"
+            className="w-9 h-9 rounded-xl flex items-center justify-center"
+            style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}
+          >
+            <ChevronRight size={18} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPeriod(mesActual)}
+            className="px-3 py-2 rounded-xl text-xs font-bold"
+            style={{
+              background: period === mesActual ? C.primary : C.accentSoft,
+              color: period === mesActual ? "#fff" : C.primary,
+            }}
+          >
+            Este mes
+          </button>
+        </div>
+      </Card>
+
+      {/* KPIS CON VARIACIÓN VS MES ANTERIOR */}
+      <div className="grid grid-cols-2 gap-2 mb-4">
+        {kpiCards.map((k) => (
+          <Card key={k.label} className="!p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.muted }}>
+              {k.label}
+            </div>
+            <div className="font-mono font-extrabold text-base mt-0.5" style={{ color: C.ink }}>
+              {k.value}
+            </div>
+            <div className="flex items-center gap-1 mt-1">
+              <DeltaBadge delta={k.delta} inverseColor={k.inverseColor} />
+              <span className="text-[10px]" style={{ color: C.mutedLight }}>
+                vs. mes ant.
+              </span>
+            </div>
+          </Card>
+        ))}
+      </div>
+
+      {/* GRÁFICO 1: EVOLUCIÓN DIARIA DEL MES */}
+      <Card className="mb-4">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+              Facturación diaria del mes
+            </div>
+            <div className="text-[10px]" style={{ color: C.mutedLight }}>
+              Tocá un día para ver el detalle
+            </div>
+          </div>
+          {mejorDia && mejorDia.facturado > 0 && (
+            <Badge tone="accent">
+              Pico: Día {mejorDia.dia} ({formatMoney(mejorDia.facturado)})
+            </Badge>
+          )}
+        </div>
+
+        <svg
+          viewBox={`0 0 ${stats.serieDiaria.length * 14} 110`}
+          className="w-full h-28 overflow-visible"
+          role="img"
+          aria-label="Facturación diaria"
+        >
+          {stats.serieDiaria.map((d, idx) => {
+            const h = d.facturado > 0 ? Math.max(6, Math.round((d.facturado / maxFacturadoDia) * 82)) : 3;
+            const x = idx * 14 + 2;
+            const y = 88 - h;
+            const esPico = mejorDia && mejorDia.facturado > 0 && d.dia === mejorDia.dia;
+            const seleccionado = diaDetalle?.dia === d.dia;
+            const fill = seleccionado
+              ? C.accent
+              : esPico
+              ? C.primaryDark
+              : d.facturado > 0
+              ? C.primary
+              : C.border;
+
+            return (
+              <g
+                key={d.fechaISO}
+                onClick={() => setDiaActivo(d.dia)}
+                style={{ cursor: "pointer" }}
+              >
+                <rect x={x} y={y} width={10} height={h} rx={2.5} fill={fill} />
+                {(d.dia === 1 || d.dia % 5 === 0 || d.dia === stats.serieDiaria.length) && (
+                  <text
+                    x={x + 5}
+                    y={104}
+                    textAnchor="middle"
+                    fontSize="8"
+                    fontWeight="700"
+                    fill={C.muted}
+                  >
+                    {d.dia}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+
+        {diaDetalle && (
+          <div
+            className="mt-2 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"
+            style={{ background: C.bg, border: `1px solid ${C.border}` }}
+          >
+            <div>
+              <span className="font-bold">Día {diaDetalle.dia}</span>
+              <span className="text-[10px] ml-1.5" style={{ color: C.muted }}>
+                ({diaDetalle.visitasVenta} venta{diaDetalle.visitasVenta !== 1 ? "s" : ""})
+              </span>
+            </div>
+            <div className="font-mono font-extrabold" style={{ color: C.primary }}>
+              {formatMoney(diaDetalle.facturado)}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* GRÁFICO 2: COMPARATIVA MES ACTUAL VS MES ANTERIOR */}
+      <Card className="mb-4">
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+            Mes actual vs. mes anterior
+          </div>
+          <div className="flex items-center gap-3 text-[10px] font-semibold" style={{ color: C.muted }}>
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: "#B8CBD1" }} />
+              {stats.prevLabel}
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: C.primary }} />
+              {stats.label}
+            </span>
+          </div>
+        </div>
+
+        <svg viewBox="0 0 360 125" className="w-full h-32" role="img" aria-label="Comparativa mensual">
+          {compMetricas.map((m, idx) => {
+            const groupW = 72;
+            const xBase = idx * groupW + 14;
+            const hAnt = m.ant > 0 ? Math.max(4, Math.round((m.ant / maxComp) * 86)) : 2;
+            const hAct = m.act > 0 ? Math.max(4, Math.round((m.act / maxComp) * 86)) : 2;
+            return (
+              <g key={m.label}>
+                <rect x={xBase} y={96 - hAnt} width={18} height={hAnt} rx={3} fill="#B8CBD1" />
+                <rect x={xBase + 22} y={96 - hAct} width={18} height={hAct} rx={3} fill={C.primary} />
+                <text
+                  x={idx * groupW + groupW / 2 - 2}
+                  y={114}
+                  textAnchor="middle"
+                  fontSize="9.5"
+                  fontWeight="700"
+                  fill={C.muted}
+                >
+                  {m.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </Card>
+
+      {/* GRÁFICO 3: DISTRIBUCIÓN DE COBROS Y FIADO */}
+      <Card className="mb-4">
+        <div className="flex items-center justify-between mb-2">
+          <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+            Distribución de cobros y fiado
+          </div>
+          <PieChart size={16} color={C.primary} />
+        </div>
+
+        <div className="h-3.5 rounded-full overflow-hidden flex mb-2.5" style={{ background: C.border }}>
+          <div style={{ width: `${pctEf}%`, background: C.success }} />
+          <div style={{ width: `${pctMp}%`, background: C.accent }} />
+          <div style={{ width: `${pctFiado}%`, background: C.danger }} />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-xl p-2" style={{ background: C.successBg }}>
+            <div className="text-[10px] font-bold" style={{ color: C.success }}>Efectivo ({pctEf}%)</div>
+            <div className="font-mono font-extrabold text-xs">{formatMoney(stats.efectivo)}</div>
+          </div>
+          <div className="rounded-xl p-2" style={{ background: C.accentSoft }}>
+            <div className="text-[10px] font-bold" style={{ color: C.primary }}>MP ({pctMp}%)</div>
+            <div className="font-mono font-extrabold text-xs">{formatMoney(stats.mercadopago)}</div>
+          </div>
+          <div className="rounded-xl p-2" style={{ background: C.dangerBg }}>
+            <div className="text-[10px] font-bold" style={{ color: C.danger }}>Fiado ({pctFiado}%)</div>
+            <div className="font-mono font-extrabold text-xs">{formatMoney(stats.fiadoGenerado)}</div>
+          </div>
+        </div>
+      </Card>
+
+      {/* GRÁFICO 4: BULTOS VENDIDOS POR PRODUCTO */}
+      <Card className="mb-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+            Bultos vendidos por producto
+          </div>
+          <Badge tone="accent">Total {formatearNumeroBultos(stats.totalBultos)}</Badge>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {PRODUCTOS.map((p) => {
+            const delta = stats.comparacionBultos[p.key] || { actual: 0, anterior: 0, porcentaje: 0 };
+            const widthPct = Math.round(((delta.actual || 0) / maxProductoBulto) * 100);
+            return (
+              <div key={p.key}>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold">{p.label}</span>
+                  <div className="flex items-center gap-2">
+                    <DeltaBadge delta={delta} />
+                    <span className="font-mono font-extrabold" style={{ color: C.primary }}>
+                      {formatearNumeroBultos(delta.actual)}
+                    </span>
+                  </div>
+                </div>
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: C.bg }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{ width: `${widthPct}%`, background: delta.actual > 0 ? C.primary : "transparent" }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* RENDIMIENTO POR REPARTIDOR */}
+      <Card className="mb-4">
+        <div className="text-xs font-extrabold uppercase tracking-wide mb-2.5" style={{ color: C.muted }}>
+          Por repartidor
+        </div>
+        {stats.porRepartidor.length === 0 ? (
+          <div className="text-xs" style={{ color: C.mutedLight }}>
+            Sin repartidores configurados.
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {stats.porRepartidor.map((r) => (
+              <div
+                key={r.id}
+                className="rounded-xl px-3 py-2.5"
+                style={{ background: C.bg, border: `1px solid ${C.border}` }}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <div className="font-bold text-xs flex items-center gap-1.5">
+                    <Truck size={14} color={C.primary} />
+                    {r.nombre}
+                  </div>
+                  <div className="font-mono font-extrabold text-sm" style={{ color: C.primary }}>
+                    {formatMoney(r.facturado)}
+                  </div>
+                </div>
+                <div className="text-[10px] mb-1.5" style={{ color: C.muted }}>
+                  {r.visitasVenta} venta{r.visitasVenta !== 1 ? "s" : ""} · {formatearNumeroBultos(r.bultos)} bultos
+                </div>
+                <div className="flex gap-1.5 flex-wrap">
+                  <Badge tone="success">Efec. {formatMoney(r.efectivo)}</Badge>
+                  <Badge tone="accent">MP {formatMoney(r.mercadopago)}</Badge>
+                  <Badge tone={r.fiado > 0 ? "danger" : "muted"}>Fiado {formatMoney(r.fiado)}</Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* ABONOS, CLIENTES Y EFECTIVIDAD */}
+      <div className="grid grid-cols-2 gap-2 mb-4">
+        <Card className="!p-3">
+          <div className="text-[10px] font-bold uppercase" style={{ color: C.muted }}>
+            Abonos del mes
+          </div>
+          <div className="font-mono font-extrabold text-base mt-0.5" style={{ color: C.primary }}>
+            {formatMoney(stats.abonosCobrados)}
+          </div>
+          <div className="text-[10px] mt-1" style={{ color: C.muted }}>
+            {stats.abonosCantidadPagos} pagos · {stats.abonosBidonesEntregados} bidones 20L
+          </div>
+        </Card>
+
+        <Card className="!p-3">
+          <div className="text-[10px] font-bold uppercase" style={{ color: C.muted }}>
+            Plata en la calle actual
+          </div>
+          <div
+            className="font-mono font-extrabold text-base mt-0.5"
+            style={{ color: stats.deudaCalleActual > 0 ? C.danger : C.success }}
+          >
+            {formatMoney(stats.deudaCalleActual)}
+          </div>
+          <div className="text-[10px] mt-1" style={{ color: C.muted }}>
+            Cobro deuda ant.: {formatMoney(stats.deudaCobrada)}
+          </div>
+        </Card>
+
+        <Card className="!p-3">
+          <div className="text-[10px] font-bold uppercase" style={{ color: C.muted }}>
+            Efectividad de visitas
+          </div>
+          <div className="font-mono font-extrabold text-base mt-0.5">
+            {stats.tasaConversion}%
+          </div>
+          <div className="text-[10px] mt-1" style={{ color: C.muted }}>
+            {stats.visitasConVenta} con venta / {stats.visitasTotales} totales
+          </div>
+        </Card>
+
+        <Card className="!p-3">
+          <div className="text-[10px] font-bold uppercase" style={{ color: C.muted }}>
+            Ticket promedio
+          </div>
+          <div className="font-mono font-extrabold text-base mt-0.5">
+            {formatMoney(stats.ticketPromedio)}
+          </div>
+          <div className="text-[10px] mt-1" style={{ color: C.muted }}>
+            Clientes totales: {stats.clientesTotales}
+          </div>
+        </Card>
+      </div>
+
+      {/* GASTOS POR CATEGORÍA */}
+      <Card className="mb-4">
+        <div className="flex items-center justify-between mb-2">
+          <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: C.muted }}>
+            Gastos por categoría
+          </div>
+          <div className="font-mono font-extrabold text-xs" style={{ color: C.danger }}>
+            {formatMoney(stats.gastosTotal)}
+          </div>
+        </div>
+        {stats.gastosPorCategoria.length === 0 ? (
+          <div className="text-xs" style={{ color: C.mutedLight }}>
+            No hay gastos registrados en este mes.
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {stats.gastosPorCategoria.map((g) => {
+              const cat = categoriaDeGasto(g.categoria);
+              return (
+                <div key={g.categoria} className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={cat?.tone || "muted"}>{cat?.label || g.categoria}</Badge>
+                    <span className="text-[10px]" style={{ color: C.muted }}>
+                      ({g.porcentaje}%)
+                    </span>
+                  </div>
+                  <div className="font-mono font-bold">{formatMoney(g.monto)}</div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 /* ---------- Clientes (admin) ---------- */
 function ClienteForm({
   initial,
+  defaultDiasVisita = [],
   repartidores,
   clientes = [],
   precios = {},
@@ -3667,7 +4315,8 @@ function ClienteForm({
     }
     return {
       nombre: "", direccion: "", departamento: "", telefono: "", notas: "",
-      diasVisita: [], repartidorId: repartidores[0]?.id || "",
+      diasVisita: resolveFormDefaultDays(null, defaultDiasVisita),
+      repartidorId: repartidores[0]?.id || "",
       envasesPermanentes: envasesVacio(), envasesExtra: envasesVacio(),
       maquinaFrioCalor: false, deudaAcumulada: 0, orden: "", activo: true,
     };
@@ -6479,6 +7128,25 @@ function AdminAjustes({ db, mutate }) {
 /* ============================================================
    APP REPARTIDOR
    ============================================================ */
+function guardarClienteDeRepartidor({ db, mutate, repartidorId, formData }) {
+  const next = clone(db);
+  const result = buildDriverClientMutation({
+    clientes: next.clientes,
+    repartidorId,
+    formData,
+    newId: uid(),
+    todayISO: hoyISO(),
+    emptyContainersFn: envasesVacio,
+    envasesPermanentesDeFn: envasesPermanentesDe,
+    envasesExtraDeFn: envasesExtraDe,
+  });
+
+  if (!result.ok) return result;
+  next.clientes = result.clientes;
+  mutate(next);
+  return result;
+}
+
 function RepartidorApp({ db, mutate, repartidor, onLogout, offline }) {
   const [vista, setVista] = useState("inicio"); // inicio | clientes | recorrido
 
@@ -6964,62 +7632,13 @@ function RepartidorClientes({ db, mutate, repartidor }) {
   }
 
   function guardar(f) {
-    const next = clone(db);
-    const ubicacionesPorDia = f._ubicacionesPorDia || [];
-    const { _ubicacionesPorDia, ...datosCliente } = f;
-
-    if (f.id) {
-      const i = next.clientes.findIndex((c) => c.id === f.id);
-      if (i < 0) return;
-
-      if (next.clientes[i].repartidorId !== repartidor.id) return;
-
-      const actualizado = {
-        ...next.clientes[i],
-        ...datosCliente,
-        repartidorId: repartidor.id,
-        envasesPermanentes: envasesPermanentesDe(next.clientes[i]),
-        envasesExtra: envasesExtraDe(next.clientes[i]),
-      };
-
-      delete actualizado.envasesPrestados;
-      next.clientes[i] = actualizado;
-    } else {
-      const nuevo = {
-        ...datosCliente,
-        id: uid(),
-        repartidorId: repartidor.id,
-        deudaAcumulada: Math.max(0, Number(f.deudaAcumulada) || 0),
-        envasesPermanentes: envasesVacio(),
-        envasesExtra: envasesVacio(),
-        creadoEl: hoyISO(),
-      };
-
-      delete nuevo.envasesPrestados;
-      next.clientes.push(nuevo);
-    }
-
-    ubicacionesPorDia
-      .filter(
-        ({ dia, ubicacion }) => dia && ubicacion && ubicacion !== "mantener"
-      )
-      .forEach(({ dia, ubicacion }) => {
-        const clienteReordenado = next.clientes.find((c) => c.id === f.id) ||
-          next.clientes[next.clientes.length - 1];
-        const despuesDeId = ubicacion.startsWith("despues:")
-          ? ubicacion.slice("despues:".length)
-          : null;
-
-        next.clientes = ubicarClienteEnDia({
-          clientes: next.clientes,
-          cliente: clienteReordenado,
-          dia,
-          despuesDeId,
-        });
-      });
-
-    mutate(next);
-    setSheet(null);
+    const result = guardarClienteDeRepartidor({
+      db,
+      mutate,
+      repartidorId: repartidor.id,
+      formData: f,
+    });
+    if (result.ok) setSheet(null);
   }
 
   function renderTarjetaClienteRepartidor(c, diaGrupo = null) {
@@ -7570,7 +8189,32 @@ function RepartidorRecorrido({
   );
   const [diaFiltroOtrosDias, setDiaFiltroOtrosDias] = useState("todos");
   const [buscaOtrosDias, setBuscaOtrosDias] = useState("");
+  const [sheetNuevoCliente, setSheetNuevoCliente] = useState(false);
+  const [avisoClienteAgregado, setAvisoClienteAgregado] = useState("");
   const diaActual = diaSemanaHoy();
+
+  useEffect(() => {
+    if (!avisoClienteAgregado) return undefined;
+    const timer = setTimeout(() => setAvisoClienteAgregado(""), 4500);
+    return () => clearTimeout(timer);
+  }, [avisoClienteAgregado]);
+
+  function guardarNuevoClienteDesdeRecorrido(f) {
+    const result = guardarClienteDeRepartidor({
+      db,
+      mutate,
+      repartidorId: repartidor.id,
+      formData: f,
+    });
+    if (!result.ok) return;
+    setSheetNuevoCliente(false);
+    const incluyeHoy = (f.diasVisita || []).includes(diaActual);
+    setAvisoClienteAgregado(
+      incluyeHoy
+        ? "Cliente agregado ✓ (ya aparece en pendientes de hoy)"
+        : "Cliente agregado ✓"
+    );
+  }
 
   // Si hubiese más de una visita del mismo cliente hoy, tomamos la más reciente.
   const visitaPorCliente = useMemo(() => {
@@ -7893,33 +8537,58 @@ function RepartidorRecorrido({
         </Badge>
       </div>
 
-      <div className="relative mb-4">
-        <Search
-          size={16}
-          color={C.mutedLight}
-          style={{ position: "absolute", left: 11, top: 12 }}
-        />
-        <input
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar cualquier cliente por nombre o dirección..."
-          className="w-full rounded-xl pl-9 pr-9 py-2.5 text-sm outline-none"
-          style={{
-            background: C.surface,
-            border: `1px solid ${C.border}`,
-            color: C.ink,
-          }}
-        />
-        {busca && (
+      <div className="flex gap-2 mb-4 items-center">
+        <div className="flex-1 relative">
+          <Search
+            size={16}
+            color={C.mutedLight}
+            style={{ position: "absolute", left: 11, top: 12 }}
+          />
+          <input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar cualquier cliente por nombre o dirección..."
+            className="w-full rounded-xl pl-9 pr-9 py-2.5 text-sm outline-none"
+            style={{
+              background: C.surface,
+              border: `1px solid ${C.border}`,
+              color: C.ink,
+            }}
+          />
+          {busca && (
+            <button
+              type="button"
+              onClick={() => setBusca("")}
+              style={{ position: "absolute", right: 10, top: 10 }}
+            >
+              <X size={18} color={C.muted} />
+            </button>
+          )}
+        </div>
+        <div className="flex-shrink-0">
+          <Btn icon={UserPlus} onClick={() => setSheetNuevoCliente(true)}>
+            + Nuevo cliente
+          </Btn>
+        </div>
+      </div>
+
+      {avisoClienteAgregado && (
+        <Card
+          className="mb-3 flex items-center justify-between gap-2 !py-2.5"
+          style={{ background: C.successBg, border: `1px solid ${C.success}` }}
+        >
+          <div className="text-xs font-bold" style={{ color: C.success }}>
+            {avisoClienteAgregado}
+          </div>
           <button
             type="button"
-            onClick={() => setBusca("")}
-            style={{ position: "absolute", right: 10, top: 10 }}
+            onClick={() => setAvisoClienteAgregado("")}
+            aria-label="Cerrar aviso"
           >
-            <X size={18} color={C.muted} />
+            <X size={15} color={C.success} />
           </button>
-        )}
-      </div>
+        </Card>
+      )}
 
       {/* =====================================================
           RESULTADOS DEL BUSCADOR GLOBAL
@@ -8736,6 +9405,24 @@ function RepartidorRecorrido({
           }}
           onGuardar={(visita) => guardarVisita(activo, visita)}
         />
+      )}
+
+      {sheetNuevoCliente && (
+        <Sheet
+          title="Nuevo cliente en recorrido"
+          onClose={() => setSheetNuevoCliente(false)}
+          closeOnBackdrop={false}
+        >
+          <ClienteForm
+            initial={null}
+            defaultDiasVisita={[diaActual]}
+            repartidores={db.config.repartidores}
+            clientes={todosLosClientes}
+            isAdmin={false}
+            onSave={guardarNuevoClienteDesdeRecorrido}
+            onCancel={() => setSheetNuevoCliente(false)}
+          />
+        </Sheet>
       )}
     </div>
   );
