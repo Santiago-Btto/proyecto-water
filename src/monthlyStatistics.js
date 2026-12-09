@@ -230,7 +230,7 @@ function computePeriodSnapshot({
 
   const fin = summarizeVisitsFinancials(visitasMes);
   const gastosTotal = gastosMes.reduce((s, g) => s + (Number(g?.monto) || 0), 0);
-  const balanceNeto = fin.efectivo + fin.mercadopago + fin.fiadoGenerado - gastosTotal;
+  const balanceNeto = fin.efectivo + fin.mercadopago - gastosTotal;
   const tasaConversion =
     fin.visitasTotales > 0
       ? Math.round((fin.visitasConVenta / fin.visitasTotales) * 1000) / 10
@@ -497,7 +497,7 @@ export function buildMonthlyStatsPrintableHtml(stats, options = {}) {
     { label: "Mercado Pago", val: formatMoneyAr(stats.mercadopago), delta: stats.comparacion?.mercadopago },
     { label: "Fiado generado", val: formatMoneyAr(stats.fiadoGenerado), delta: stats.comparacion?.fiadoGenerado, inverseColor: true },
     { label: "Gastos", val: formatMoneyAr(stats.gastosTotal), delta: stats.comparacion?.gastosTotal, inverseColor: true },
-    { label: "Balance neto", val: formatMoneyAr(stats.balanceNeto), delta: stats.comparacion?.balanceNeto },
+    { label: "Balance neto", sub: "Efectivo + Mercado Pago - Gastos", val: formatMoneyAr(stats.balanceNeto), delta: stats.comparacion?.balanceNeto },
     { label: "Bultos vendidos", val: formatBulksCount(stats.totalBultos), delta: stats.comparacion?.totalBultos },
     { label: "Clientes nuevos", val: String(stats.clientesNuevosMes || 0), delta: stats.comparacion?.clientesNuevosMes },
   ];
@@ -721,6 +721,7 @@ export function buildMonthlyStatsPrintableHtml(stats, options = {}) {
           (k) => `<div class="kpi">
             <div class="kpi-label">${escapeHtml(k.label)}</div>
             <div class="kpi-val">${escapeHtml(k.val)}</div>
+            ${k.sub ? `<div class="kpi-delta">${escapeHtml(k.sub)}</div>` : ""}
             <div class="kpi-delta">vs. mes ant.: ${formatDeltaBadge(k.delta, { inverseColor: k.inverseColor })}</div>
           </div>`
         )

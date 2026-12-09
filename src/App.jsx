@@ -93,6 +93,14 @@ import {
   ubicarClienteEnDia,
 } from "./dayRouteOrdering";
 import {
+  DEFAULT_PRECIOS_ENVASES_ROTOS,
+  calcularTotalEnvasesRotos,
+  normalizarEnvasesRotos,
+  normalizarPreciosEnvasesRotos,
+  separarEnvasesRotosDeCliente,
+  textoEnvasesRotos,
+} from "./brokenContainerCharges";
+import {
   agruparClientesPorDiaDeReparto,
   buscarClientesParaRepartidor,
   filtrarYAgruparClientesOtrosDias,
@@ -232,6 +240,8 @@ const DEFAULT_CONFIG = {
     jugo5: 0,
     dispenserNatural: 0,
   },
+
+  preciosEnvasesRotos: { ...DEFAULT_PRECIOS_ENVASES_ROTOS },
 
   stockActivo: false,
 
@@ -510,6 +520,28 @@ function calcularDeltaExtras(visita) {
   // Compatibilidad con visitas viejas.
   return calcularDeltaEnvases(visita);
 }
+function calcularDeltaExtrasCliente(visita) {
+  const base = calcularDeltaExtras(visita);
+  const delta = { ...base };
+  PRODUCTOS_RETORNABLES.forEach((p) => {
+    const rotos = Number(visita?.extrasRotos?.[p.key]) || 0;
+    if (rotos !== 0) {
+      delta[p.key] = (Number(delta[p.key]) || 0) - rotos;
+    }
+  });
+  return delta;
+}
+
+function combinarDescuentosPermanentes(visita) {
+  const res = envasesVacio();
+  PRODUCTOS_RETORNABLES.forEach((p) => {
+    res[p.key] =
+      (Number(visita?.permanentesRetirados?.[p.key]) || 0) +
+      (Number(visita?.permanentesRotos?.[p.key]) || 0);
+  });
+  return res;
+}
+
 function aplicarDeltaEnvases(envasesPrestados, delta, signo = 1) {
   const ep = { ...(envasesPrestados || envasesVacio()) };
   Object.keys(delta).forEach((tipo) => {
@@ -662,6 +694,8 @@ function exportarVisitasCSV(db) {
     "Extras prestados",
     "Extras retirados",
     "Permanentes retirados",
+    "Envases rotos",
+    "Monto envases rotos",
     "Devoluciones (registro antiguo)",
     "Notas",
   ];
@@ -693,6 +727,8 @@ function exportarVisitasCSV(db) {
         textoExtrasPrestados(v) || "",
         textoExtrasRetirados(v) || "",
         textoPermanentesRetirados(v) || "",
+        textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) || "",
+        Number(v.montoEnvasesRotos) || 0,
         !v.extrasPrestados && !v.extrasRetirados && !v.permanentesRetirados
           ? (textoDevoluciones(v) || "")
           : "",
@@ -2464,12 +2500,12 @@ function AdminDashboard({ db, mutate }) {
     );
     copia.envasesExtra = aplicarDeltaEnvases(
       envasesExtraDe(copia),
-      calcularDeltaExtras(visita),
+      calcularDeltaExtrasCliente(visita),
       -1
     );
     copia.envasesPermanentes = aplicarRetiroPermanentes(
       envasesPermanentesDe(copia),
-      visita.permanentesRetirados,
+      combinarDescuentosPermanentes(visita),
       -1
     );
     return copia;
@@ -2594,8 +2630,8 @@ function AdminDashboard({ db, mutate }) {
   );
 
   // Fórmula pedida:
-  // Efectivo + Mercado Pago + Fiado generado - Gastos.
-  const balance = efectivo + mp + fiado - totalGastos;
+  // Efectivo + Mercado Pago - Gastos.
+  const balance = efectivo + mp - totalGastos;
   const movimientosExtras = resumenExtrasVisitas(visitasFiltradas);
 
   // ======================================================
@@ -3102,7 +3138,7 @@ function AdminDashboard({ db, mutate }) {
               Balance
             </div>
             <div className="text-[11px] mt-1" style={{ color: C.muted }}>
-              Efectivo + Mercado Pago + Fiado generado - Gastos
+              Efectivo + Mercado Pago - Gastos
             </div>
           </div>
 
@@ -3671,6 +3707,19 @@ function AdminDashboard({ db, mutate }) {
                           Devolvió permanente: {textoPermanentesRetirados(v)}
                         </div>
                       )}
+                      {(textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) ||
+                        Number(v.montoEnvasesRotos) > 0) && (
+                        <div
+                          className="text-xs mt-1 font-semibold"
+                          style={{ color: C.danger }}
+                        >
+                          Envase roto cobrado:{" "}
+                          {textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) || "Envase"}
+                          {Number(v.montoEnvasesRotos) > 0
+                            ? ` (${formatMoney(v.montoEnvasesRotos)})`
+                            : ""}
+                        </div>
+                      )}
                       {v.volverSabadoFecha && (
                         <div className="text-xs mt-1" style={{ color: C.warning }}>
                           Volver el sábado: {fechaLegible(v.volverSabadoFecha)}
@@ -3746,6 +3795,7 @@ function AdminDashboard({ db, mutate }) {
           cliente={clienteAntesDeCorreccion(clienteDeVisitaEditando, visitaEditando)}
           visitaInicial={visitaEditando}
           precios={db.config.precios}
+          preciosEnvasesRotos={db.config.preciosEnvasesRotos}
           stockActivo={db.config.stockActivo}
           stockRepartidor={stockAntesDeCorreccion(visitaEditando)}
           historialVisitas={db.visitas.filter(
@@ -3880,7 +3930,7 @@ function AdminEstadisticas({ db }) {
     { label: "Mercado Pago", value: formatMoney(stats.mercadopago), delta: stats.comparacion.mercadopago },
     { label: "Fiado generado", value: formatMoney(stats.fiadoGenerado), delta: stats.comparacion.fiadoGenerado, inverseColor: true },
     { label: "Gastos", value: formatMoney(stats.gastosTotal), delta: stats.comparacion.gastosTotal, inverseColor: true },
-    { label: "Balance neto", value: formatMoney(stats.balanceNeto), delta: stats.comparacion.balanceNeto },
+    { label: "Balance neto", sub: "Efectivo + MP - Gastos", value: formatMoney(stats.balanceNeto), delta: stats.comparacion.balanceNeto },
     { label: "Bultos vendidos", value: formatearNumeroBultos(stats.totalBultos), delta: stats.comparacion.totalBultos },
     { label: "Clientes nuevos", value: String(stats.clientesNuevosMes), delta: stats.comparacion.clientesNuevosMes },
   ];
@@ -3960,6 +4010,11 @@ function AdminEstadisticas({ db }) {
             <div className="font-mono font-extrabold text-base mt-0.5" style={{ color: C.ink }}>
               {k.value}
             </div>
+            {k.sub && (
+              <div className="text-[10px] mt-0.5" style={{ color: C.muted }}>
+                {k.sub}
+              </div>
+            )}
             <div className="flex items-center gap-1 mt-1">
               <DeltaBadge delta={k.delta} inverseColor={k.inverseColor} />
               <span className="text-[10px]" style={{ color: C.mutedLight }}>
@@ -5729,7 +5784,10 @@ function ClienteHistorial({ cliente, db, onBack, onEditar }) {
                     </div>
                     {v.vendio && (
                       <div className="text-xs mt-1">
-                        {formatVisitProductsText(v, PRODUCTOS)}
+                        {formatVisitProductsText(v, PRODUCTOS) ||
+                          (textoEnvasesRotos(v, PRODUCTOS_RETORNABLES)
+                            ? "Cobro envase roto / perdido"
+                            : "")}
                         {v.metodoPago && <> · {({ efectivo: "Efectivo", mercadopago: "Mercado Pago", deuda: "Fiado" })[v.metodoPago]}</>}
                       </div>
                     )}
@@ -5747,6 +5805,19 @@ function ClienteHistorial({ cliente, db, onBack, onEditar }) {
                     {textoPermanentesRetirados(v) && (
                       <div className="text-xs mt-0.5" style={{ color: C.success }}>
                         Devolvió permanente: {textoPermanentesRetirados(v)}
+                      </div>
+                    )}
+                    {(textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) ||
+                      Number(v.montoEnvasesRotos) > 0) && (
+                      <div
+                        className="text-xs mt-0.5 font-semibold"
+                        style={{ color: C.danger }}
+                      >
+                        Envase roto cobrado:{" "}
+                        {textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) || "Envase"}
+                        {Number(v.montoEnvasesRotos) > 0
+                          ? ` (${formatMoney(v.montoEnvasesRotos)})`
+                          : ""}
                       </div>
                     )}
                     {v.volverSabadoFecha && (
@@ -6138,7 +6209,10 @@ function AdminHistorial({ db, mutate }) {
                     <div className="text-xs" style={{ color: C.muted }}>{fechaLegible(v.fecha)} · {rep?.nombre || "—"}</div>
                     {v.vendio ? (
                       <div className="text-xs mt-1">
-                        {formatVisitProductsText(v, PRODUCTOS)}
+                        {formatVisitProductsText(v, PRODUCTOS) ||
+                          (textoEnvasesRotos(v, PRODUCTOS_RETORNABLES)
+                            ? "Cobro envase roto / perdido"
+                            : "")}
                         {" — "}
                         <span className="font-mono font-bold">
                           {isComplimentaryVisit(v)
@@ -6166,6 +6240,19 @@ function AdminHistorial({ db, mutate }) {
                     {textoPermanentesRetirados(v) && (
                       <div className="text-xs mt-0.5" style={{ color: C.success }}>
                         Devolvió permanente: {textoPermanentesRetirados(v)}
+                      </div>
+                    )}
+                    {(textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) ||
+                      Number(v.montoEnvasesRotos) > 0) && (
+                      <div
+                        className="text-xs mt-0.5 font-semibold"
+                        style={{ color: C.danger }}
+                      >
+                        Envase roto cobrado:{" "}
+                        {textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) || "Envase"}
+                        {Number(v.montoEnvasesRotos) > 0
+                          ? ` (${formatMoney(v.montoEnvasesRotos)})`
+                          : ""}
                       </div>
                     )}
                     {v.volverSabadoFecha && (
@@ -6877,6 +6964,11 @@ function AdminGastos({ db, mutate }) {
 /* ---------- Ajustes (admin) ---------- */
 function AdminAjustes({ db, mutate }) {
   const [precios, setPrecios] = useState(db.config.precios);
+  const [preciosMsg, setPreciosMsg] = useState("");
+  const [preciosRotos, setPreciosRotos] = useState(() =>
+    normalizarPreciosEnvasesRotos(db.config.preciosEnvasesRotos)
+  );
+  const [preciosRotosMsg, setPreciosRotosMsg] = useState("");
   const [nuevoRep, setNuevoRep] = useState("");
   const [confirmDelRep, setConfirmDelRep] = useState(null);
   const [reasignarRepId, setReasignarRepId] = useState("");
@@ -6893,20 +6985,28 @@ function AdminAjustes({ db, mutate }) {
   }
 
   function guardarPrecios() {
-  const next = clone(db);
+    const next = clone(db);
 
-  next.config.precios = {
-    b20: Number(precios.b20) || 0,
-    b12: Number(precios.b12) || 0,
-    sifon: Number(precios.sifon) || 0,
-    jugo: Number(precios.jugo) || 0,
-    jugo5: Number(precios.jugo5) || 0,
-    dispenserNatural:
-      Number(precios.dispenserNatural) || 0,
-  };
+    next.config.precios = {
+      b20: Number(precios.b20) || 0,
+      b12: Number(precios.b12) || 0,
+      sifon: Number(precios.sifon) || 0,
+      jugo: Number(precios.jugo) || 0,
+      jugo5: Number(precios.jugo5) || 0,
+      dispenserNatural:
+        Number(precios.dispenserNatural) || 0,
+    };
 
-  mutate(next);
-}
+    mutate(next);
+    setPreciosMsg("Precios guardados ✓");
+  }
+
+  function guardarPreciosEnvasesRotos() {
+    const next = clone(db);
+    next.config.preciosEnvasesRotos = normalizarPreciosEnvasesRotos(preciosRotos);
+    mutate(next);
+    setPreciosRotosMsg("Precios de envases rotos guardados ✓");
+  }
 
   function agregarRepartidor() {
     if (!nuevoRep.trim()) return;
@@ -6950,7 +7050,7 @@ function AdminAjustes({ db, mutate }) {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <div className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: C.muted }}>Precios de envases</div>
+        <div className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: C.muted }}>Precios de productos</div>
         <Card>
           {PRODUCTOS.map((p) => (
             <div key={p.key} className="flex items-center justify-between mb-2 last:mb-0">
@@ -6958,12 +7058,49 @@ function AdminAjustes({ db, mutate }) {
               <Input
                 type="number" inputMode="decimal"
                 value={precios[p.key]}
-                onChange={(e) => setPrecios({ ...precios, [p.key]: e.target.value })}
+                onChange={(e) => {
+                  setPrecios({ ...precios, [p.key]: e.target.value });
+                  setPreciosMsg("");
+                }}
                 style={{ width: 110, textAlign: "right" }}
               />
             </div>
           ))}
+          {preciosMsg && (
+            <div className="text-xs font-semibold mb-2 mt-1" style={{ color: C.success }}>
+              {preciosMsg}
+            </div>
+          )}
           <Btn full size="sm" onClick={guardarPrecios} icon={Save}>Guardar precios</Btn>
+        </Card>
+      </div>
+
+      <div>
+        <div className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: C.muted }}>Precios por envase roto / perdido</div>
+        <Card>
+          <div className="text-xs mb-3" style={{ color: C.muted }}>
+            El préstamo normal de envases sigue siendo gratis. Estos valores se usan solo cuando el repartidor cobra un envase roto o perdido.
+          </div>
+          {PRODUCTOS_RETORNABLES.map((p) => (
+            <div key={p.key} className="flex items-center justify-between mb-2 last:mb-0">
+              <span className="text-sm font-semibold">{p.label}</span>
+              <Input
+                type="number" inputMode="decimal"
+                value={preciosRotos[p.key]}
+                onChange={(e) => {
+                  setPreciosRotos({ ...preciosRotos, [p.key]: e.target.value });
+                  setPreciosRotosMsg("");
+                }}
+                style={{ width: 110, textAlign: "right" }}
+              />
+            </div>
+          ))}
+          {preciosRotosMsg && (
+            <div className="text-xs font-semibold mb-2 mt-1" style={{ color: C.success }}>
+              {preciosRotosMsg}
+            </div>
+          )}
+          <Btn full size="sm" onClick={guardarPreciosEnvasesRotos} icon={Save}>Guardar precios de envases rotos</Btn>
         </Card>
       </div>
 
@@ -7594,12 +7731,12 @@ function RepartidorClientes({ db, mutate, repartidor }) {
     );
     copia.envasesExtra = aplicarDeltaEnvases(
       envasesExtraDe(copia),
-      calcularDeltaExtras(visita),
+      calcularDeltaExtrasCliente(visita),
       -1
     );
     copia.envasesPermanentes = aplicarRetiroPermanentes(
       envasesPermanentesDe(copia),
-      visita.permanentesRetirados,
+      combinarDescuentosPermanentes(visita),
       -1
     );
     return copia;
@@ -8117,6 +8254,7 @@ function RepartidorClientes({ db, mutate, repartidor }) {
           cliente={clienteParaVisitaSheet}
           visitaInicial={visitaEditandoHoy}
           precios={db.config.precios}
+          preciosEnvasesRotos={db.config.preciosEnvasesRotos}
           stockActivo={db.config.stockActivo}
           stockRepartidor={stockAntesDeVisitaLocal(visitaEditandoHoy)}
           historialVisitas={db.visitas.filter(
@@ -8475,13 +8613,13 @@ function RepartidorRecorrido({
 
     copia.envasesExtra = aplicarDeltaEnvases(
       envasesExtraDe(copia),
-      calcularDeltaExtras(visita),
+      calcularDeltaExtrasCliente(visita),
       -1
     );
 
     copia.envasesPermanentes = aplicarRetiroPermanentes(
       envasesPermanentesDe(copia),
-      visita.permanentesRetirados,
+      combinarDescuentosPermanentes(visita),
       -1
     );
 
@@ -9385,6 +9523,7 @@ function RepartidorRecorrido({
           cliente={clienteParaSheet}
           visitaInicial={visitaEditando}
           precios={db.config.precios}
+          preciosEnvasesRotos={db.config.preciosEnvasesRotos}
           stockActivo={db.config.stockActivo}
           stockRepartidor={stockAntesDeVisita(visitaEditando)}
           historialVisitas={db.visitas.filter(
@@ -9700,6 +9839,7 @@ function VisitaSheet({
   cliente,
   visitaInicial = null,
   precios,
+  preciosEnvasesRotos = DEFAULT_PRECIOS_ENVASES_ROTOS,
   stockActivo,
   stockRepartidor,
   historialVisitas = [],
@@ -9852,6 +9992,58 @@ const deudaBase = Number(cliente.deudaAcumulada) || 0;
     return tocados;
   });
 
+  const preciosRotosNorm = useMemo(
+    () => normalizarPreciosEnvasesRotos(preciosEnvasesRotos),
+    [preciosEnvasesRotos]
+  );
+
+  const [envasesRotos, setEnvasesRotos] = useState(() => {
+    if (visitaInicial?.envasesRotos) {
+      return normalizarEnvasesRotos(visitaInicial.envasesRotos);
+    }
+    if (visitaInicial?.extrasRotos || visitaInicial?.permanentesRotos) {
+      return normalizarEnvasesRotos({
+        b20:
+          (Number(visitaInicial?.extrasRotos?.b20) || 0) +
+          (Number(visitaInicial?.permanentesRotos?.b20) || 0),
+        b12:
+          (Number(visitaInicial?.extrasRotos?.b12) || 0) +
+          (Number(visitaInicial?.permanentesRotos?.b12) || 0),
+        sifon:
+          (Number(visitaInicial?.extrasRotos?.sifon) || 0) +
+          (Number(visitaInicial?.permanentesRotos?.sifon) || 0),
+      });
+    }
+    return normalizarEnvasesRotos();
+  });
+
+  const [montoEnvasesRotosManual, setMontoEnvasesRotosManual] = useState(() => {
+    const rotosInit = normalizarEnvasesRotos(visitaInicial?.envasesRotos);
+    const totalInitUnits = rotosInit.b20 + rotosInit.b12 + rotosInit.sifon;
+    if (
+      visitaInicial &&
+      totalInitUnits > 0 &&
+      visitaInicial.montoEnvasesRotos !== undefined &&
+      visitaInicial.montoEnvasesRotos !== null
+    ) {
+      return String(visitaInicial.montoEnvasesRotos);
+    }
+    return null;
+  });
+
+  const resumenRotos = useMemo(
+    () =>
+      calcularTotalEnvasesRotos({
+        rotos: envasesRotos,
+        preciosRotos: preciosRotosNorm,
+        montoOverride: montoEnvasesRotosManual,
+      }),
+    [envasesRotos, preciosRotosNorm, montoEnvasesRotosManual]
+  );
+  const cantidadEnvasesRotos = resumenRotos.totalUnidades;
+  const montoEnvasesRotos = resumenRotos.montoTotal;
+  const tieneEnvasesRotos = cantidadEnvasesRotos > 0;
+
   const [metodoPago, setMetodoPago] = useState(
     visitaInicial?.metodoPago || "efectivo"
   );
@@ -9964,10 +10156,18 @@ const [montoDeuda, setMontoDeuda] = useState(
 
   const [mostrarExtras, setMostrarExtras] = useState(() => {
   // Si estamos editando una visita que ya tuvo
-  // préstamos o retiros, abrir automáticamente.
-  // En abonos se mantiene cerrado: el repartidor lo abre solo si necesita
-  // registrar un movimiento de envases.
-  if (!visitaInicial || tieneAbonoActivo) return false;
+  // préstamos, retiros o envases rotos, abrir automáticamente.
+  if (!visitaInicial) return false;
+
+  const tieneRotosInicial = PRODUCTOS_RETORNABLES.some(
+    (p) =>
+      (Number(visitaInicial.envasesRotos?.[p.key]) || 0) > 0 ||
+      (Number(visitaInicial.extrasRotos?.[p.key]) || 0) > 0 ||
+      (Number(visitaInicial.permanentesRotos?.[p.key]) || 0) > 0
+  );
+  if (tieneRotosInicial) return true;
+
+  if (tieneAbonoActivo) return false;
 
   return PRODUCTOS_RETORNABLES.some((p) => {
     const prestados =
@@ -9993,10 +10193,10 @@ useEffect(() => {
       return prestados > 0 || retirados > 0;
     });
 
-  if (hayMovimientoExtra && !tieneAbonoActivo) {
+  if (tieneEnvasesRotos || (hayMovimientoExtra && !tieneAbonoActivo)) {
     setMostrarExtras(true);
   }
-}, [extrasPrestados, extrasRetirados, tieneAbonoActivo]);
+}, [extrasPrestados, extrasRetirados, tieneEnvasesRotos, tieneAbonoActivo]);
 
   const total = totalPedido(items);
   const modoAbono = tieneAbonoActivo;
@@ -10009,10 +10209,14 @@ useEffect(() => {
   const tieneOtrosProductos = items.some(
     (item) => item.tipo !== productoAbonoKey && Number(item.cantidad) > 0
   );
-  const tieneVentaNormalEnAbono = quotaPreview.excess > 0 || tieneOtrosProductos;
+  const tieneCobroEnvasesRotos = tieneEnvasesRotos && montoEnvasesRotos > 0;
+  const productosHoy = modoAbono ? totalVentaNormal : vendio ? total : 0;
+  const totalConRotos = productosHoy + (tieneEnvasesRotos ? montoEnvasesRotos : 0);
+  const tieneVentaNormalEnAbono =
+    quotaPreview.excess > 0 || tieneOtrosProductos || tieneCobroEnvasesRotos;
   const registraVenta = modoAbono
-    ? b20Quantity > 0 || tieneOtrosProductos
-    : vendio;
+    ? b20Quantity > 0 || tieneOtrosProductos || tieneCobroEnvasesRotos
+    : vendio || tieneCobroEnvasesRotos;
   const metodoPagoFinal = modoAbono
     ? ["mercadopago", "deuda"].includes(metodoPago)
       ? metodoPago
@@ -10041,9 +10245,11 @@ useEffect(() => {
 
   const importeVentaHoy = modoAbono
     ? tieneVentaNormalEnAbono
-      ? totalVentaNormal
+      ? totalConRotos
       : 0
-    : total;
+    : registraVenta
+    ? totalConRotos
+    : 0;
 
   const {
     ventaHoy,
@@ -10133,6 +10339,15 @@ useEffect(() => {
     }));
   }
 
+  function cambiarEnvaseRoto(tipo, valor) {
+    setErrorStock("");
+    setEnvasesRotos((prev) => ({
+      ...prev,
+      [tipo]: Math.max(0, Math.floor(Number(valor) || 0)),
+    }));
+    setMontoEnvasesRotosManual(null);
+  }
+
   async function guardar() {
     setErrorStock("");
 
@@ -10192,6 +10407,33 @@ useEffect(() => {
       permanentesRetiradosSeparados[p.key] = dePermanentes;
     });
 
+    // Repartimos los envases rotos sobre lo que le queda al cliente (primero extras, luego permanentes),
+    // sin quedar negativo ni bloquear cobros si el cliente no los tenía cargados.
+    const extrasDisponiblesParaRotos = stockVacio();
+    const permanentesDisponiblesParaRotos = stockVacio();
+    PRODUCTOS_RETORNABLES.forEach((p) => {
+      extrasDisponiblesParaRotos[p.key] = Math.max(
+        0,
+        (Number(saldoActual[p.key]) || 0) -
+          (Number(extrasRetiradosSeparados[p.key]) || 0)
+      );
+      permanentesDisponiblesParaRotos[p.key] = Math.max(
+        0,
+        (Number(permanentes[p.key]) || 0) -
+          (Number(permanentesRetiradosSeparados[p.key]) || 0)
+      );
+    });
+    const envasesRotosNorm = normalizarEnvasesRotos(envasesRotos);
+    const {
+      extrasRotos: extrasRotosSeparados,
+      permanentesRotos: permanentesRotosSeparados,
+    } = separarEnvasesRotosDeCliente({
+      rotos: envasesRotosNorm,
+      extrasDisponibles: extrasDisponiblesParaRotos,
+      permanentesDisponibles: permanentesDisponiblesParaRotos,
+    });
+    const montoEnvasesRotosFinal = tieneEnvasesRotos ? montoEnvasesRotos : 0;
+
     // Usamos exactamente los mismos valores que se muestran
     // en la previsualización de "Saldo final".
     const saldoManualFinal = saldoBaseEditado;
@@ -10221,6 +10463,23 @@ if (montoDeudaSolicitado > saldoManualFinal) {
 const ajusteDeudaManual =
   saldoManualFinal - deudaBase;
 
+    const itemsVisita =
+      modoAbono
+        ? registraVenta
+          ? items.map((item) =>
+              item.tipo === productoAbonoKey
+                ? { ...item, cantidad: quotaPreview.excess }
+                : item
+            )
+          : []
+        : vendio
+        ? items.map((item) =>
+            item.tipo === productoAbonoKey
+              ? { ...item, cantidad: quotaPreview.excess }
+              : item
+          )
+        : [];
+
     const visita = {
       id: visitaInicial?.id || uid(),
       clienteId: cliente.id,
@@ -10229,7 +10488,7 @@ const ajusteDeudaManual =
       fecha: visitaInicial?.fecha || hoyISO(),
       diaSemana: visitaInicial?.diaSemana || diaSemanaHoy(),
       vendio: registraVenta,
-      items: registraVenta ? items.map((item) => item.tipo === productoAbonoKey ? { ...item, cantidad: quotaPreview.excess } : item) : [],
+      items: itemsVisita,
       subscriptionAttribution: subscriptionAttributionFinal,
       extrasPrestados: {
         b20: Number(extrasPrestados.b20) || 0,
@@ -10246,10 +10505,14 @@ const ajusteDeudaManual =
         b12: Number(permanentesRetiradosSeparados.b12) || 0,
         sifon: Number(permanentesRetiradosSeparados.sifon) || 0,
       },
-      total: registraVenta ? totalVentaNormal : 0,
-      metodoPago: registraVenta && totalVentaNormal > 0 ? metodoPagoFinal : null,
+      envasesRotos: envasesRotosNorm,
+      extrasRotos: extrasRotosSeparados,
+      permanentesRotos: permanentesRotosSeparados,
+      montoEnvasesRotos: montoEnvasesRotosFinal,
+      total: registraVenta ? importeVentaHoy : 0,
+      metodoPago: registraVenta && importeVentaHoy > 0 ? metodoPagoFinal : null,
       pagos:
-        registraVenta && totalVentaNormal > 0 && metodoPagoFinal !== "deuda" && pagadoFinal > 0
+        registraVenta && importeVentaHoy > 0 && metodoPagoFinal !== "deuda" && pagadoFinal > 0
           ? { [metodoPagoFinal]: pagadoFinal }
           : {},
       // Deuda NUEVA generada por esta venta.
@@ -10286,6 +10549,8 @@ deudaCobrada: deudaCobradaFinal,
         vendio: registraVenta,
         items: visita.items,
         total: visita.total,
+        envasesRotos: visita.envasesRotos,
+        montoEnvasesRotos: visita.montoEnvasesRotos,
         subscriptionAttribution: visita.subscriptionAttribution,
         freeProductKeys: [
           ...new Set([
@@ -10729,6 +10994,20 @@ deudaCobrada: deudaCobradaFinal,
                                 </div>
                               )}
 
+                              {(textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) ||
+                                Number(v.montoEnvasesRotos) > 0) && (
+                                <div
+                                  className="text-[10px] mt-1 font-semibold"
+                                  style={{ color: C.danger }}
+                                >
+                                  Envase roto cobrado:{" "}
+                                  {textoEnvasesRotos(v, PRODUCTOS_RETORNABLES) || "Envase"}
+                                  {Number(v.montoEnvasesRotos) > 0
+                                    ? ` (${formatMoney(v.montoEnvasesRotos)})`
+                                    : ""}
+                                </div>
+                              )}
+
                               {v.volverSabadoFecha && (
                                 <div
                                   className="text-[10px] mt-1"
@@ -11062,14 +11341,37 @@ deudaCobrada: deudaCobradaFinal,
                   border: `1.5px solid ${C.primary}`,
                 }}
               >
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span style={{ color: C.muted }}>
-                    Lo que se deja hoy
-                  </span>
-                  <span className="font-mono font-bold" style={{ color: C.ink }}>
-                    {formatMoney(ventaHoy)}
-                  </span>
-                </div>
+                {tieneCobroEnvasesRotos ? (
+                  <>
+                    {productosHoy > 0 && (
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span style={{ color: C.muted }}>
+                          Productos hoy
+                        </span>
+                        <span className="font-mono font-bold" style={{ color: C.ink }}>
+                          {formatMoney(productosHoy)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span style={{ color: C.danger }}>
+                        + Envase roto / perdido
+                      </span>
+                      <span className="font-mono font-bold" style={{ color: C.danger }}>
+                        {formatMoney(montoEnvasesRotos)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span style={{ color: C.muted }}>
+                      Lo que se deja hoy
+                    </span>
+                    <span className="font-mono font-bold" style={{ color: C.ink }}>
+                      {formatMoney(ventaHoy)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-xs mb-2">
                   <span style={{ color: C.danger }}>
                     + Fiado a cobrar
@@ -11092,22 +11394,44 @@ deudaCobrada: deudaCobradaFinal,
               </div>
             ) : (
               <div
-                className="flex items-center justify-between mb-3 pt-2"
+                className="mb-3 pt-2"
                 style={{
                   borderTop: `1px dashed ${C.border}`,
                 }}
               >
-                <span className="text-sm font-bold">
-                  Total
-                </span>
-                <span className="font-mono font-extrabold text-lg">
-                  {formatMoney(ventaHoy)}
-                </span>
+                {tieneCobroEnvasesRotos && (
+                  <div className="flex flex-col gap-1 mb-1.5">
+                    {productosHoy > 0 && (
+                      <div className="flex items-center justify-between text-xs">
+                        <span style={{ color: C.muted }}>Productos hoy</span>
+                        <span className="font-mono font-bold" style={{ color: C.ink }}>
+                          {formatMoney(productosHoy)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold" style={{ color: C.danger }}>
+                        + Envase roto / perdido
+                      </span>
+                      <span className="font-mono font-bold" style={{ color: C.danger }}>
+                        {formatMoney(montoEnvasesRotos)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold">
+                    Total
+                  </span>
+                  <span className="font-mono font-extrabold text-lg">
+                    {formatMoney(ventaHoy)}
+                  </span>
+                </div>
               </div>
             )
           )}
 
-          {registraVenta && totalVentaNormal === 0 && (
+          {registraVenta && importeVentaHoy === 0 && (
             <div className="text-xs font-bold mb-3" style={{ color: C.success }}>
               {modoAbono && !tieneVentaNormalEnAbono
                 ? "Entrega cubierta por abono"
@@ -11115,7 +11439,7 @@ deudaCobrada: deudaCobradaFinal,
             </div>
           )}
 
-          {registraVenta && totalVentaNormal > 0 && <Field label={modoAbono ? "Cobrar excedente y productos extra" : "Forma de pago"}>
+          {registraVenta && importeVentaHoy > 0 && <Field label={modoAbono ? "Cobrar excedente, productos extra o envases rotos" : "Forma de pago"}>
             <div className="flex gap-2">
               {[
                 [
@@ -11508,18 +11832,26 @@ deudaCobrada: deudaCobradaFinal,
       />
 
       <div className="text-left">
-        <div
-          className="text-xs font-bold"
-          style={{ color: C.warning }}
-        >
-          Movimiento de envases
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span
+            className="text-xs font-bold"
+            style={{ color: C.warning }}
+          >
+            Movimiento de envases
+          </span>
+          {tieneEnvasesRotos && (
+            <Badge tone="danger">
+              {cantidadEnvasesRotos} roto{cantidadEnvasesRotos > 1 ? "s" : ""}
+              {montoEnvasesRotos > 0 ? ` · ${formatMoney(montoEnvasesRotos)}` : ""}
+            </Badge>
+          )}
         </div>
 
         <div
           className="text-[10px]"
           style={{ color: C.muted }}
         >
-          Prestar extras o retirar envases
+          Prestar extras, retirar o cobrar envase roto
         </div>
       </div>
     </div>
@@ -11661,9 +11993,165 @@ deudaCobrada: deudaCobradaFinal,
           );
         })}
       </div>
+
+      {/* COBRAR ENVASE ROTO / PERDIDO */}
+      <div
+        className="mt-4 pt-3 rounded-xl p-3"
+        style={{
+          background: C.dangerBg,
+          border: `1px solid ${C.danger}`,
+        }}
+      >
+        <div
+          className="text-xs font-extrabold uppercase tracking-wide mb-1"
+          style={{ color: C.danger }}
+        >
+          Cobrar envase roto / perdido
+        </div>
+        <div className="text-[11px] mb-3" style={{ color: C.muted }}>
+          El préstamo normal sigue siendo gratis. Cargá acá solo si cobrás envases rotos o perdidos (se descuentan del cliente y no vuelven a la camioneta).
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {PRODUCTOS_RETORNABLES.map((p) => {
+            const cantRota = Number(envasesRotos[p.key]) || 0;
+            const precioUnit = Number(preciosRotosNorm[p.key]) || 0;
+            return (
+              <div
+                key={`roto-${p.key}`}
+                className="flex items-center justify-between gap-2"
+              >
+                <div>
+                  <div className="text-xs font-bold" style={{ color: C.ink }}>
+                    {p.label}
+                  </div>
+                  <div className="text-[10px]" style={{ color: C.muted }}>
+                    {precioUnit > 0
+                      ? `${formatMoney(precioUnit)} c/u`
+                      : "Precio sin configurar (editable)"}
+                  </div>
+                </div>
+                <Stepper
+                  value={cantRota}
+                  onChange={(v) => cambiarEnvaseRoto(p.key, v)}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {tieneEnvasesRotos && (
+          <div className="mt-3 pt-2" style={{ borderTop: `1px dashed ${C.danger}` }}>
+            <Field
+              label="Monto a cobrar por envases rotos ($)"
+              hint="Se suma automáticamente al total de la visita. Podés editar este importe."
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                value={
+                  montoEnvasesRotosManual === null
+                    ? montoEnvasesRotos
+                    : montoEnvasesRotosManual
+                }
+                onChange={(e) => setMontoEnvasesRotosManual(e.target.value)}
+                style={{ background: C.surface }}
+              />
+            </Field>
+          </div>
+        )}
+      </div>
     </Card>
   )}
 </div>
+
+      {!modoAbono && !vendio && tieneCobroEnvasesRotos && (
+        <Card
+          className="mb-3"
+          style={{
+            background: C.surface,
+            border: `1.5px solid ${C.danger}`,
+          }}
+        >
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="font-semibold" style={{ color: C.danger }}>
+              + Envase roto / perdido
+            </span>
+            <span className="font-mono font-bold" style={{ color: C.danger }}>
+              {formatMoney(montoEnvasesRotos)}
+            </span>
+          </div>
+          {cobrarDeuda && fiadoMarcadoParaCobrar > 0 && (
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span style={{ color: C.danger }}>+ Fiado a cobrar</span>
+              <span className="font-mono font-bold" style={{ color: C.danger }}>
+                {formatMoney(fiadoMarcadoParaCobrar)}
+              </span>
+            </div>
+          )}
+          <div
+            className="flex items-center justify-between pt-2 mb-3"
+            style={{ borderTop: `1px dashed ${C.border}` }}
+          >
+            <span className="text-sm font-extrabold" style={{ color: C.ink }}>
+              Total a pagar
+            </span>
+            <span className="font-mono font-extrabold text-lg" style={{ color: C.ink }}>
+              {formatMoney(
+                cobrarDeuda && fiadoMarcadoParaCobrar > 0
+                  ? totalFiadoMasPedido
+                  : ventaHoy
+              )}
+            </span>
+          </div>
+
+          <Field label="Forma de pago (envase roto / perdido)">
+            <div className="flex gap-2">
+              {[
+                ["efectivo", "Efectivo", Banknote],
+                ["mercadopago", "Mercado Pago", CreditCard],
+                ["deuda", "Fía (deuda)", HandCoins],
+              ].map(([k, l, Icon]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setMetodoPago(k)}
+                  className="flex-1 flex flex-col items-center gap-1 py-2 rounded-xl"
+                  style={{
+                    background: metodoPago === k ? C.primary : C.bg,
+                    color: metodoPago === k ? "#fff" : C.muted,
+                  }}
+                >
+                  <Icon size={16} />
+                  <span className="text-xs font-bold text-center">{l}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          {metodoPagoFinal !== "deuda" && (ventaHoy > 0 || fiadoMarcadoParaCobrar > 0) && (
+            <Field
+              label="Monto pagado ahora"
+              hint={
+                restante > 0
+                  ? `Queda pendiente ${formatMoney(restante)}, se suma a la deuda.`
+                  : null
+              }
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                value={
+                  montoPagado === null
+                    ? totalACobrarAhora
+                    : montoPagado
+                }
+                onChange={(e) => setMontoPagado(e.target.value)}
+              />
+            </Field>
+          )}
+        </Card>
+      )}
 
       {errorStock && (
         <Card
@@ -11810,6 +12298,7 @@ export default function App() {
           ...clone(DEFAULT_CONFIG),
           ...v,
           precios: { ...DEFAULT_CONFIG.precios, ...(v?.precios || {}) },
+          preciosEnvasesRotos: normalizarPreciosEnvasesRotos(v?.preciosEnvasesRotos),
           stockTotal: { ...DEFAULT_CONFIG.stockTotal, ...(v?.stockTotal || {}) },
         };
         setDb((p) => ({ ...p, config: normalizada }));

@@ -76,6 +76,40 @@ describe("isValidSale", () => {
       })
     ).toBe(true);
   });
+
+  it("accepts a visit charging only broken containers without water products", () => {
+    expect(
+      isValidSale({
+        vendio: true,
+        items: [],
+        envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+        montoEnvasesRotos: 15000,
+        total: 15000,
+      })
+    ).toBe(true);
+  });
+
+  it("rejects a broken-container-only visit when amount or broken units are zero", () => {
+    expect(
+      isValidSale({
+        vendio: true,
+        items: [],
+        envasesRotos: { b20: 1 },
+        montoEnvasesRotos: 0,
+        total: 0,
+      })
+    ).toBe(false);
+
+    expect(
+      isValidSale({
+        vendio: true,
+        items: [],
+        envasesRotos: { b20: 0, b12: 0, sifon: 0 },
+        montoEnvasesRotos: 15000,
+        total: 15000,
+      })
+    ).toBe(false);
+  });
 });
 
 describe("deriveVisitEffects", () => {
@@ -144,6 +178,71 @@ describe("deriveVisitEffects", () => {
     });
 
     expect(client.deudaAcumulada).toBe(0);
+  });
+
+  it("deducts broken containers from client without returning them to truck stockDelta, and reverses on edit/delete", () => {
+    const created = deriveVisitEffects({
+      client: {
+        id: "cliente-1",
+        deudaAcumulada: 0,
+        envasesExtra: { b20: 1, b12: 0, sifon: 2 },
+        envasesPermanentes: { b20: 2, b12: 1, sifon: 0 },
+      },
+      previousVisit: null,
+      visit: {
+        extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+        extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+        permanentesRetirados: { b20: 0, b12: 0, sifon: 0 },
+        envasesRotos: { b20: 2, b12: 0, sifon: 1 },
+        extrasRotos: { b20: 1, b12: 0, sifon: 1 },
+        permanentesRotos: { b20: 1, b12: 0, sifon: 0 },
+      },
+    });
+
+    expect(created.client.envasesExtra).toMatchObject({ b20: 0, b12: 0, sifon: 1 });
+    expect(created.client.envasesPermanentes).toMatchObject({ b20: 1, b12: 1, sifon: 0 });
+    expect(created.stockDelta).toEqual({ b20: 0, b12: 0, sifon: 0 });
+
+    const edited = deriveVisitEffects({
+      client: created.client,
+      previousVisit: {
+        extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+        extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+        permanentesRetirados: { b20: 0, b12: 0, sifon: 0 },
+        envasesRotos: { b20: 2, b12: 0, sifon: 1 },
+        extrasRotos: { b20: 1, b12: 0, sifon: 1 },
+        permanentesRotos: { b20: 1, b12: 0, sifon: 0 },
+      },
+      visit: {
+        extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+        extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+        permanentesRetirados: { b20: 0, b12: 0, sifon: 0 },
+        envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+        extrasRotos: { b20: 1, b12: 0, sifon: 0 },
+        permanentesRotos: { b20: 0, b12: 0, sifon: 0 },
+      },
+    });
+
+    expect(edited.client.envasesExtra).toMatchObject({ b20: 0, b12: 0, sifon: 2 });
+    expect(edited.client.envasesPermanentes).toMatchObject({ b20: 2, b12: 1, sifon: 0 });
+    expect(edited.stockDelta).toEqual({ b20: 0, b12: 0, sifon: 0 });
+
+    const deleted = deriveVisitEffects({
+      client: edited.client,
+      previousVisit: {
+        extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+        extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+        permanentesRetirados: { b20: 0, b12: 0, sifon: 0 },
+        envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+        extrasRotos: { b20: 1, b12: 0, sifon: 0 },
+        permanentesRotos: { b20: 0, b12: 0, sifon: 0 },
+      },
+      visit: {},
+    });
+
+    expect(deleted.client.envasesExtra).toMatchObject({ b20: 1, b12: 0, sifon: 2 });
+    expect(deleted.client.envasesPermanentes).toMatchObject({ b20: 2, b12: 1, sifon: 0 });
+    expect(deleted.stockDelta).toEqual({ b20: 0, b12: 0, sifon: 0 });
   });
 });
 
@@ -461,6 +560,139 @@ describe("applyDeliveryVisitMutation", () => {
       cantidadConsumida: 0,
       cantidadRestante: 6,
     });
+  });
+
+  it("updates and reverts config.stockTotal for broken containers when stockActivo is true without returning them to truck stock", () => {
+    const mutate = vi.fn();
+    const initialState = {
+      clientes: [
+        {
+          id: "cliente-1",
+          deudaAcumulada: 0,
+          envasesExtra: { b20: 1, b12: 0, sifon: 0 },
+          envasesPermanentes: { b20: 2, b12: 0, sifon: 3 },
+        },
+      ],
+      visitas: [],
+      stock: [{ id: "repartidor-1", b20: 10, b12: 5, sifon: 12 }],
+      config: {
+        stockActivo: true,
+        stockTotal: { b20: 100, b12: 50, sifon: 60, esqueletos: 10 },
+      },
+    };
+
+    const visitCreate = {
+      id: "visita-rota",
+      clienteId: "cliente-1",
+      repartidorId: "repartidor-1",
+      extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+      extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+      permanentesRetirados: { b20: 0, b12: 0, sifon: 0 },
+      envasesRotos: { b20: 2, b12: 0, sifon: 1 },
+      extrasRotos: { b20: 1, b12: 0, sifon: 0 },
+      permanentesRotos: { b20: 1, b12: 0, sifon: 1 },
+      montoEnvasesRotos: 33000,
+    };
+
+    expect(
+      applyDeliveryVisitMutation({ state: initialState, visit: visitCreate, mutate })
+    ).toEqual({ ok: true });
+
+    const afterCreate = mutate.mock.calls[0][0];
+    expect(afterCreate.stock[0]).toMatchObject({ b20: 10, b12: 5, sifon: 12 });
+    expect(afterCreate.config.stockTotal).toEqual({
+      b20: 98,
+      b12: 50,
+      sifon: 59,
+      esqueletos: 10,
+    });
+    expect(afterCreate.clientes[0].envasesExtra).toMatchObject({ b20: 0, sifon: 0 });
+    expect(afterCreate.clientes[0].envasesPermanentes).toMatchObject({ b20: 1, sifon: 2 });
+
+    // Edit visit: reduce b20 broken from 2 to 1, remove sifon broken
+    const visitEdit = {
+      ...visitCreate,
+      envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+      extrasRotos: { b20: 1, b12: 0, sifon: 0 },
+      permanentesRotos: { b20: 0, b12: 0, sifon: 0 },
+      montoEnvasesRotos: 15000,
+    };
+
+    expect(
+      applyDeliveryVisitMutation({ state: afterCreate, visit: visitEdit, mutate })
+    ).toEqual({ ok: true });
+
+    const afterEdit = mutate.mock.calls[1][0];
+    expect(afterEdit.config.stockTotal).toEqual({
+      b20: 99,
+      b12: 50,
+      sifon: 60,
+      esqueletos: 10,
+    });
+    expect(afterEdit.clientes[0].envasesExtra).toMatchObject({ b20: 0, sifon: 0 });
+    expect(afterEdit.clientes[0].envasesPermanentes).toMatchObject({ b20: 2, sifon: 3 });
+
+    // Delete visit: restores remaining b20 broken back to 100
+    expect(
+      deleteDeliveryVisitMutation({ state: afterEdit, visitId: visitCreate.id, mutate })
+    ).toEqual({ ok: true });
+
+    const afterDelete = mutate.mock.calls[2][0];
+    expect(afterDelete.config.stockTotal).toEqual({
+      b20: 100,
+      b12: 50,
+      sifon: 60,
+      esqueletos: 10,
+    });
+    expect(afterDelete.stock[0]).toMatchObject({ b20: 10, b12: 5, sifon: 12 });
+    expect(afterDelete.clientes[0].envasesExtra).toMatchObject({ b20: 1, sifon: 0 });
+    expect(afterDelete.clientes[0].envasesPermanentes).toMatchObject({ b20: 2, sifon: 3 });
+  });
+
+  it("keeps warehouse inventory (Total - Camionetas - EnClientes) balanced when combining loans, returns, and broken containers", () => {
+    const mutate = vi.fn();
+    // Initial: Total b20=100, Camionetas=20, EnClientes=3 (2 perm + 1 extra) -> Galpon=77
+    const state = {
+      clientes: [
+        {
+          id: "cliente-1",
+          deudaAcumulada: 0,
+          envasesExtra: { b20: 1, b12: 0, sifon: 0 },
+          envasesPermanentes: { b20: 2, b12: 0, sifon: 0 },
+        },
+      ],
+      visitas: [],
+      stock: [{ id: "repartidor-1", b20: 20, b12: 0, sifon: 0 }],
+      config: {
+        stockActivo: true,
+        stockTotal: { b20: 100, b12: 0, sifon: 0, esqueletos: 0 },
+      },
+    };
+
+    // Lends 2 extras (truck -2, client +2), returns 1 permanent (truck +1, client -1), breaks 1 extra (total -1, client -1, truck unchanged)
+    const visit = {
+      id: "visita-mixta",
+      clienteId: "cliente-1",
+      repartidorId: "repartidor-1",
+      extrasPrestados: { b20: 2, b12: 0, sifon: 0 },
+      extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+      permanentesRetirados: { b20: 1, b12: 0, sifon: 0 },
+      envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+      extrasRotos: { b20: 1, b12: 0, sifon: 0 },
+      permanentesRotos: { b20: 0, b12: 0, sifon: 0 },
+      montoEnvasesRotos: 15000,
+    };
+
+    expect(applyDeliveryVisitMutation({ state, visit, mutate })).toEqual({ ok: true });
+    const next = mutate.mock.calls[0][0];
+    const totalB20 = next.config.stockTotal.b20; // 99
+    const truckB20 = next.stock[0].b20; // 20 - (2 - 1) = 19
+    const clientB20 =
+      next.clientes[0].envasesExtra.b20 + next.clientes[0].envasesPermanentes.b20; // (1+2-1)=2 + (2-1)=1 = 3
+    expect(totalB20).toBe(99);
+    expect(truckB20).toBe(19);
+    expect(clientB20).toBe(3);
+    expect(totalB20 - truckB20 - clientB20).toBe(77); // Galpón unchanged!
   });
 });
 

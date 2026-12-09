@@ -235,7 +235,7 @@ describe("computeMonthlyStatistics", () => {
     expect(stats.fiadoGenerado).toBe(3000);
     expect(stats.deudaCobrada).toBe(500);
     expect(stats.gastosTotal).toBe(4000);
-    expect(stats.balanceNeto).toBe(11000);
+    expect(stats.balanceNeto).toBe(8000);
 
     expect(stats.visitasTotales).toBe(3);
     expect(stats.visitasConVenta).toBe(2);
@@ -347,6 +347,61 @@ describe("computeMonthlyStatistics", () => {
     expect(feb2024.serieDiaria).toHaveLength(29);
     expect(feb2026.serieDiaria).toHaveLength(28);
   });
+
+  it("excludes fiado generado from balanceNeto (efectivo + mercadopago - gastosTotal)", () => {
+    const stats = computeMonthlyStatistics({
+      period: "2026-11",
+      visitas: [
+        {
+          id: "v-fiado",
+          fecha: "2026-11-10",
+          repartidorId: "r1",
+          vendio: true,
+          total: 25000,
+          pagos: { efectivo: 5000, mercadopago: 3000 },
+          deudaGenerada: 17000,
+          items: [{ tipo: "b20", cantidad: 5, precioUnitario: 5000 }],
+        },
+      ],
+      gastos: [{ id: "g1", fecha: "2026-11-11", categoria: "combustible", monto: 2000 }],
+    });
+
+    expect(stats.efectivo).toBe(5000);
+    expect(stats.mercadopago).toBe(3000);
+    expect(stats.fiadoGenerado).toBe(17000);
+    expect(stats.gastosTotal).toBe(2000);
+    expect(stats.balanceNeto).toBe(6000);
+
+    const onlyFiado = computeMonthlyStatistics({
+      period: "2026-11",
+      visitas: [
+        {
+          id: "v-only-fiado",
+          fecha: "2026-11-12",
+          repartidorId: "r1",
+          vendio: true,
+          total: 10000,
+          pagos: { efectivo: 0, mercadopago: 0 },
+          deudaGenerada: 10000,
+          items: [{ tipo: "b20", cantidad: 2, precioUnitario: 5000 }],
+        },
+        {
+          id: "v-prev-fiado",
+          fecha: "2026-10-12",
+          repartidorId: "r1",
+          vendio: true,
+          total: 10000,
+          pagos: { efectivo: 2000, mercadopago: 0 },
+          deudaGenerada: 8000,
+          items: [{ tipo: "b20", cantidad: 2, precioUnitario: 5000 }],
+        },
+      ],
+      gastos: [{ id: "g1", fecha: "2026-11-12", categoria: "combustible", monto: 1500 }],
+    });
+
+    expect(onlyFiado.balanceNeto).toBe(-1500);
+    expect(onlyFiado.anterior.balanceNeto).toBe(2000);
+  });
 });
 
 describe("buildMonthlyStatsPrintableHtml", () => {
@@ -390,6 +445,7 @@ describe("buildMonthlyStatsPrintableHtml", () => {
     expect(html).toContain("window.print()");
     expect(html).toContain("no-print");
     expect(html).toContain("Lucas &amp; Co");
+    expect(html).toContain("Efectivo + Mercado Pago - Gastos");
   });
 
   it("handles empty datasets cleanly without NaN or broken markup", () => {

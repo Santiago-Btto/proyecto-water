@@ -315,5 +315,69 @@ describe("dashboardPaymentBreakdowns", () => {
       });
       expect(facturadoDetalle.items).toEqual([]);
     });
+
+    it("incluye el detalle de envases rotos cobrados en efectivo, mercado pago, fiado y facturado", () => {
+      const visitasRotos = [
+        {
+          id: "v-roto-solo",
+          clienteId: "c1",
+          repartidorId: "r1",
+          fecha: "2026-11-26",
+          vendio: true,
+          items: [],
+          envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+          montoEnvasesRotos: 15000,
+          total: 15000,
+          metodoPago: "efectivo",
+          pagos: { efectivo: 15000, mercadopago: 0 },
+          deudaGenerada: 0,
+          deudaCobrada: 0,
+        },
+        {
+          id: "v-roto-mixto",
+          clienteId: "c2",
+          repartidorId: "r2",
+          fecha: "2026-11-26",
+          vendio: true,
+          items: [{ tipo: "b20", cantidad: 1, precioUnitario: 3500 }],
+          envasesRotos: { b20: 0, b12: 0, sifon: 2 },
+          montoEnvasesRotos: 5000,
+          total: 8500,
+          metodoPago: "deuda",
+          pagos: { efectivo: 0, mercadopago: 0 },
+          deudaGenerada: 8500,
+          deudaCobrada: 0,
+        },
+      ];
+
+      const ef = obtenerDetalleMedidorDashboard({
+        tipo: "efectivo",
+        visitas: visitasRotos,
+        clientes,
+        repartidores,
+        productosCatalogo: PRODUCTOS_CATALOGO,
+      });
+      expect(ef.items[0].detalle).toContain("Envase roto cobrado: 1× 20L");
+
+      const fiadoDet = obtenerDetalleMedidorDashboard({
+        tipo: "fiado",
+        visitas: visitasRotos,
+        clientes,
+        repartidores,
+        productosCatalogo: PRODUCTOS_CATALOGO,
+      });
+      expect(fiadoDet.items[0].detalle).toContain("1× 20L");
+      expect(fiadoDet.items[0].detalle).toContain("Envase roto cobrado: 2× Sifón");
+
+      const fact = obtenerDetalleMedidorDashboard({
+        tipo: "facturado",
+        visitas: visitasRotos,
+        clientes,
+        repartidores,
+        productosCatalogo: PRODUCTOS_CATALOGO,
+      });
+      expect(fact.total).toBe(23500);
+      expect(fact.items[0].detalle).toContain("Envase roto cobrado: 1× 20L");
+    });
   });
 });

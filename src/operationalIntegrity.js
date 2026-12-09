@@ -3,10 +3,26 @@ import {
   subscriptionSummaryFrom,
 } from "./dispenserSubscriptions";
 
-export function isValidSale({ vendio, items = [], total, subscriptionAttribution, freeProductKeys = [] }) {
+const RETURNABLE_PRODUCTS = ["b20", "b12", "sifon"];
+
+export function isValidSale({
+  vendio,
+  items = [],
+  total,
+  subscriptionAttribution,
+  freeProductKeys = [],
+  envasesRotos,
+  montoEnvasesRotos,
+}) {
   if (!vendio) return true;
 
   if (Number(subscriptionAttribution?.cantidadX20) > 0) return true;
+
+  const brokenUnits = RETURNABLE_PRODUCTS.reduce(
+    (sum, key) => sum + Math.max(0, Math.floor(Number(envasesRotos?.[key]) || 0)),
+    0
+  );
+  if (brokenUnits > 0 && Number(montoEnvasesRotos) > 0) return true;
 
   const delivered = items.filter((item) => Number(item.cantidad) > 0);
   if (delivered.length === 0) return false;
@@ -53,8 +69,6 @@ export async function submitVisit({ sale, save, setPending }) {
     setPending?.(false);
   }
 }
-
-const RETURNABLE_PRODUCTS = ["b20", "b12", "sifon"];
 
 function emptyContainers() {
   return { b20: 0, b12: 0, sifon: 0, jugo: 0 };
@@ -121,6 +135,49 @@ function applyPermanentReturns(containers, returned, direction) {
   return result;
 }
 
+function extraClientDelta(visit = {}) {
+  const base = extraDelta(visit);
+  const delta = {};
+  RETURNABLE_PRODUCTS.forEach((type) => {
+    delta[type] = base[type] - (Number(visit?.extrasRotos?.[type]) || 0);
+  });
+  return delta;
+}
+
+function permanentDeductions(visit = {}) {
+  const result = {};
+  RETURNABLE_PRODUCTS.forEach((type) => {
+    result[type] =
+      (Number(visit?.permanentesRetirados?.[type]) || 0) +
+      (Number(visit?.permanentesRotos?.[type]) || 0);
+  });
+  return result;
+}
+
+function brokenCountByType(visit = {}, type) {
+  const reported = Math.max(0, Math.floor(Number(visit?.envasesRotos?.[type]) || 0));
+  const deducted =
+    Math.max(0, Math.floor(Number(visit?.extrasRotos?.[type]) || 0)) +
+    Math.max(0, Math.floor(Number(visit?.permanentesRotos?.[type]) || 0));
+  return Math.max(reported, deducted);
+}
+
+function applyBrokenStockTotalDelta(config, previousVisit = null, visit = {}) {
+  if (!config?.stockActivo || !config?.stockTotal) return config;
+  let changed = false;
+  const nextStockTotal = { ...config.stockTotal };
+  RETURNABLE_PRODUCTS.forEach((type) => {
+    const oldBroken = brokenCountByType(previousVisit, type);
+    const newBroken = brokenCountByType(visit, type);
+    const diff = newBroken - oldBroken;
+    if (diff !== 0) {
+      changed = true;
+      nextStockTotal[type] = Math.max(0, (Number(nextStockTotal[type]) || 0) - diff);
+    }
+  });
+  return changed ? { ...config, stockTotal: nextStockTotal } : config;
+}
+
 function visitDebtEffect(visit = {}) {
   return (
     (Number(visit.ajusteDeudaManual) || 0) -
@@ -136,13 +193,13 @@ export function deriveVisitEffects({ client, previousVisit = null, visit }) {
 
   if (previousVisit) {
     debt = Math.max(0, debt - visitDebtEffect(previousVisit));
-    extra = applyExtraDelta(extra, extraDelta(previousVisit), -1);
-    permanent = applyPermanentReturns(permanent, previousVisit.permanentesRetirados, -1);
+    extra = applyExtraDelta(extra, extraClientDelta(previousVisit), -1);
+    permanent = applyPermanentReturns(permanent, permanentDeductions(previousVisit), -1);
   }
 
   debt = Math.max(0, debt + visitDebtEffect(visit));
-  extra = applyExtraDelta(extra, extraDelta(visit), 1);
-  permanent = applyPermanentReturns(permanent, visit.permanentesRetirados, 1);
+  extra = applyExtraDelta(extra, extraClientDelta(visit), 1);
+  permanent = applyPermanentReturns(permanent, permanentDeductions(visit), 1);
 
   const nextClient = {
     ...client,
@@ -242,7 +299,13 @@ export function applyDeliveryVisitMutation({ state, visit, mutate }) {
       else stock.push(nextStock);
     }
 
-    mutate(hasSubscriptionEffect ? { ...state, clientes, visitas, stock, subscriptions } : { ...state, clientes, visitas, stock }, { history: false });
+    const nextConfig = applyBrokenStockTotalDelta(state.config, previousVisit, visit);
+    mutate(
+      hasSubscriptionEffect
+        ? { ...state, clientes, visitas, stock, subscriptions, config: nextConfig }
+        : { ...state, clientes, visitas, stock, config: nextConfig },
+      { history: false }
+    );
     return { ok: true };
   } catch (error) {
     console.error("No se pudo guardar la visita", error);
@@ -301,7 +364,18 @@ export function deleteDeliveryVisitMutation({ state, visitId, mutate }) {
         stock[index] = next;
       }
     }
-    mutate({ ...state, clientes, visitas: state.visitas.filter((visit) => visit.id !== visitId), stock, subscriptions }, { history: false });
+    const nextConfig = applyBrokenStockTotalDelta(state.config, previousVisit, {});
+    mutate(
+      {
+        ...state,
+        clientes,
+        visitas: state.visitas.filter((visit) => visit.id !== visitId),
+        stock,
+        subscriptions,
+        config: nextConfig,
+      },
+      { history: false }
+    );
     return { ok: true };
   } catch (error) {
     console.error("No se pudo borrar la visita", error);

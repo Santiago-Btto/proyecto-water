@@ -1,3 +1,5 @@
+import { textoEnvasesRotos } from "./brokenContainerCharges";
+
 export const METODOS_PAGO_GASTO = [
   { key: "efectivo", label: "Efectivo", corto: "Efectivo", tone: "success" },
   {
@@ -66,6 +68,10 @@ function textoProductosVisita(visita, productosCatalogo = []) {
       const prod = (productosCatalogo || []).find((p) => p.key === it.tipo);
       partes.push(`${it.cantidad}× ${prod?.corto || prod?.label || it.tipo}`);
     });
+  const rotosTxt = textoEnvasesRotos(visita, productosCatalogo);
+  if (rotosTxt) {
+    partes.push(`Envase roto cobrado: ${rotosTxt}`);
+  }
   return partes.join(", ");
 }
 
