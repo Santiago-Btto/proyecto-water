@@ -6,7 +6,7 @@ import {
   ArrowLeft, Lock, ClipboardList, CheckCircle2, Circle, BarChart3,
   UserCog, MessageCircle, MapPin, Save, Minus, Settings2,
   Home as HomeIcon, WifiOff, Download, Boxes, CalendarDays,
-  TrendingUp, PieChart, Printer, UserPlus
+  TrendingUp, PieChart, Printer, UserPlus, Bell, Flag, CheckCheck
 } from "lucide-react";
 import {
   collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, increment
@@ -151,6 +151,14 @@ import {
   getNewClientsForDate,
   getPreviousMonthPeriod,
 } from "./monthlyStatistics";
+import {
+  CLIENT_ALERT_REASONS,
+  applyClientAdminAlertMutation,
+  clientAlertReasonLabel,
+  getPendingClientAdminAlerts,
+  hasActiveClientAlert,
+  resolveClientAdminAlertMutation,
+} from "./clientAdminAlerts";
 
 /* ============================================================
    TOKENS DE DISEÑO
@@ -1214,6 +1222,38 @@ function pasarExtrasAPermanentesEnDb(db, mutate, clienteId) {
   return next.clientes[idx];
 }
 
+function enviarAlertaAdminClienteEnDb(
+  db,
+  mutate,
+  { clientId, motivo, nota, repartidor }
+) {
+  const result = applyClientAdminAlertMutation({
+    clientes: db.clientes,
+    clientId,
+    motivo,
+    nota,
+    repartidorId: repartidor?.id,
+    repartidorNombre: repartidor?.nombre,
+    fechaISO: hoyISO(),
+    timestamp: Date.now(),
+  });
+  if (result.ok) {
+    mutate({ ...db, clientes: result.clientes });
+  }
+  return result;
+}
+
+function resolverAlertaAdminClienteEnDb(db, mutate, clientId) {
+  const result = resolveClientAdminAlertMutation({
+    clientes: db.clientes,
+    clientId,
+  });
+  if (result.ok) {
+    mutate({ ...db, clientes: result.clientes });
+  }
+  return result;
+}
+
 function FirmaCanvas({ onChange }) {
   const canvasRef = useRef(null);
   const dibujandoRef = useRef(false);
@@ -1481,10 +1521,121 @@ function RemitoFrioCalorSheet({
   );
 }
 
+function AvisoAdminSheet({
+  cliente,
+  onClose,
+  onGuardar,
+  onCancelarAviso = null,
+}) {
+  const alertaExistente = hasActiveClientAlert(cliente) ? cliente.alertaAdmin : null;
+  const [motivo, setMotivo] = useState(
+    alertaExistente?.motivo || CLIENT_ALERT_REASONS[0].key
+  );
+  const [nota, setNota] = useState(alertaExistente?.nota || "");
+  const [error, setError] = useState("");
+
+  function enviar() {
+    const result = onGuardar({ motivo, nota });
+    if (result && !result.ok) {
+      setError(result.error || "No se pudo guardar el aviso.");
+      return;
+    }
+    onClose();
+  }
+
+  function cancelar() {
+    if (!onCancelarAviso) return;
+    onCancelarAviso();
+    onClose();
+  }
+
+  return (
+    <Sheet
+      title={`Aviso al administrador · ${cliente.nombre}`}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-col gap-2">
+          <Btn full icon={Bell} onClick={enviar}>
+            {alertaExistente ? "Actualizar aviso" : "Enviar aviso al administrador"}
+          </Btn>
+          {alertaExistente && onCancelarAviso && (
+            <Btn full variant="ghost" onClick={cancelar}>
+              Quitar aviso enviado
+            </Btn>
+          )}
+        </div>
+      }
+    >
+      <div className="text-xs mb-3 leading-relaxed" style={{ color: C.muted }}>
+        Usá este aviso interno si notaste algo mal en la ficha del cliente que no
+        podés cambiar desde el reparto (por ejemplo, darlo de baja, corregir días,
+        abono, precios o envases).
+      </div>
+
+      <Field label="¿Qué pasa con este cliente?">
+        <div className="flex flex-wrap gap-1.5">
+          {CLIENT_ALERT_REASONS.map((r) => {
+            const activo = motivo === r.key;
+            return (
+              <button
+                key={r.key}
+                type="button"
+                onClick={() => {
+                  setMotivo(r.key);
+                  setError("");
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold"
+                style={{
+                  background: activo ? C.primary : C.bg,
+                  color: activo ? "#fff" : C.ink,
+                  border: `1px solid ${activo ? C.primary : C.border}`,
+                }}
+              >
+                {r.label}
+              </button>
+            );
+          })}
+        </div>
+      </Field>
+
+      <Field
+        label={
+          motivo === "otro"
+            ? "Detalle para el administrador"
+            : "Nota breve (opcional)"
+        }
+        hint="El administrador verá este mensaje junto con el nombre del cliente."
+      >
+        <Textarea
+          rows={3}
+          value={nota}
+          onChange={(e) => {
+            setNota(e.target.value);
+            setError("");
+          }}
+          placeholder="Ej.: Se mudó / cliente duplicado / tiene mal el precio del abono…"
+        />
+      </Field>
+
+      {error && (
+        <div className="text-xs font-semibold mt-1" style={{ color: C.danger }}>
+          {error}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
 /* ============================================================
    PANTALLA: SELECCIÓN DE PERFIL
    ============================================================ */
-function ProfileSelect({ config, onPickAdmin, onPickRepartidor, onSignOut }) {
+function ProfileSelect({
+  config,
+  alertasAdminCount = 0,
+  onPickAdmin,
+  onPickRepartidor,
+  onSignOut,
+}) {
   return (
     <Screen>
       <div className="flex-1 flex flex-col justify-center px-6">
@@ -1508,6 +1659,15 @@ function ProfileSelect({ config, onPickAdmin, onPickRepartidor, onSignOut }) {
             <div className="font-bold text-sm" style={{ color: "#fff" }}>Administrador</div>
             <div className="text-xs" style={{ color: C.accentSoft }}>Clientes, precios, gastos y caja</div>
           </div>
+          {alertasAdminCount > 0 && (
+            <span
+              className="px-2 py-0.5 rounded-full text-[11px] font-extrabold flex items-center gap-1"
+              style={{ background: C.warningBg, color: C.warning }}
+            >
+              <Bell size={11} />
+              {alertasAdminCount}
+            </span>
+          )}
           <ChevronRight size={18} color={C.accentSoft} />
         </button>
 
@@ -2226,16 +2386,161 @@ function AdminSuscripciones({ db, mutate }) {
   </div>;
 }
 
+function AvisosRepartidoresCard({
+  alertas,
+  onVerCliente,
+  onResolver,
+  defaultOpen = true,
+  className = "mb-4",
+}) {
+  const [abierto, setAbierto] = useState(defaultOpen);
+  if (!alertas || alertas.count === 0) return null;
+
+  return (
+    <Card
+      className={className}
+      onClick={() => setAbierto((v) => !v)}
+      style={{
+        background: C.warningBg,
+        border: `1.5px solid ${C.warning}`,
+        cursor: "pointer",
+      }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
+            style={{ background: C.warning }}
+          >
+            <Bell size={17} color="#fff" />
+          </div>
+          <div className="min-w-0">
+            <div
+              className="text-[10px] font-extrabold uppercase tracking-wide"
+              style={{ color: C.warning }}
+            >
+              Avisos de repartidores
+            </div>
+            <div className="text-xs font-bold mt-0.5" style={{ color: C.ink }}>
+              {alertas.count === 1
+                ? "1 cliente marcado para revisar"
+                : `${alertas.count} clientes marcados para revisar`}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <Badge tone="warning">
+            {alertas.count} {alertas.count === 1 ? "pendiente" : "pendientes"}
+          </Badge>
+          <ChevronRight
+            size={18}
+            color={C.warning}
+            style={{
+              transform: abierto ? "rotate(90deg)" : "rotate(0deg)",
+              transition: "transform 0.2s",
+            }}
+          />
+        </div>
+      </div>
+
+      {abierto && (
+        <div
+          className="mt-3 pt-2.5 flex flex-col gap-2"
+          onClick={(e) => e.stopPropagation()}
+          style={{ borderTop: `1px solid ${C.warning}` }}
+        >
+          {alertas.items.map(({ cliente, alerta, motivoLabel, repartidorNombre }) => (
+            <div
+              key={`alerta-admin-${cliente.id}`}
+              className="rounded-xl px-3 py-2.5"
+              style={{ background: C.surface, border: `1px solid ${C.border}` }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-xs truncate" style={{ color: C.ink }}>
+                    {cliente.nombre}
+                  </div>
+                  {cliente.direccion && (
+                    <div className="text-[11px] truncate" style={{ color: C.muted }}>
+                      {formatClientAddress(cliente.direccion, cliente.departamento)}
+                    </div>
+                  )}
+                  <div className="text-[10px] mt-0.5" style={{ color: C.muted }}>
+                    Avisó {repartidorNombre}
+                    {alerta?.creadaEl ? ` · ${fechaLegible(alerta.creadaEl)}` : ""}
+                  </div>
+                </div>
+                <Badge tone="warning">{motivoLabel}</Badge>
+              </div>
+
+              {alerta?.nota && (
+                <div
+                  className="text-xs mt-2 px-2.5 py-1.5 rounded-lg"
+                  style={{ background: C.bg, color: C.ink }}
+                >
+                  {alerta.nota}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {onVerCliente && (
+                  <button
+                    type="button"
+                    onClick={() => onVerCliente(cliente.id)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                    style={{ background: C.primary, color: "#fff" }}
+                  >
+                    <Edit2 size={12} />
+                    <span>Ver / editar cliente</span>
+                  </button>
+                )}
+                {onResolver && (
+                  <button
+                    type="button"
+                    onClick={() => onResolver(cliente.id)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                    style={{
+                      background: C.successBg,
+                      color: C.success,
+                      border: `1px solid ${C.border}`,
+                    }}
+                  >
+                    <CheckCheck size={13} />
+                    <span>Marcar resuelto</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /* ============================================================
    APP ADMINISTRADOR
    ============================================================ */
 function AdminApp({ db, mutate, onLogout, offline }) {
   const [tab, setTab] = useState("inicio");
+  const [clienteAlertDestinoId, setClienteAlertDestinoId] = useState(null);
+
+  const alertasClientesCount = useMemo(
+    () =>
+      getPendingClientAdminAlerts(db.clientes, db.config.repartidores).count,
+    [db.clientes, db.config.repartidores]
+  );
+
+  function abrirClienteDesdeAlerta(clienteId) {
+    setClienteAlertDestinoId(clienteId);
+    setTab("clientes");
+  }
 
   const tabs = [
     { key: "inicio", label: "Inicio", icon: BarChart3 },
     { key: "estadisticas", label: "Estadísticas", icon: TrendingUp },
-    { key: "clientes", label: "Clientes", icon: Users },
+    { key: "clientes", label: "Clientes", icon: Users, badge: alertasClientesCount },
     { key: "historial", label: "Recorridos", icon: ClipboardList },
     { key: "stock", label: "Stock", icon: Boxes },
     { key: "gastos", label: "Gastos", icon: Receipt },
@@ -2266,9 +2571,22 @@ function AdminApp({ db, mutate, onLogout, offline }) {
         }
       />
       <div className="app-content flex-1 overflow-y-auto px-4 py-4">
-        {tab === "inicio" && <AdminDashboard db={db} mutate={mutate} />}
+        {tab === "inicio" && (
+          <AdminDashboard
+            db={db}
+            mutate={mutate}
+            onAbrirClienteAlerta={abrirClienteDesdeAlerta}
+          />
+        )}
         {tab === "estadisticas" && <AdminEstadisticas db={db} />}
-        {tab === "clientes" && <AdminClientes db={db} mutate={mutate} />}
+        {tab === "clientes" && (
+          <AdminClientes
+            db={db}
+            mutate={mutate}
+            clienteInicialId={clienteAlertDestinoId}
+            onConsumirClienteInicial={() => setClienteAlertDestinoId(null)}
+          />
+        )}
         {tab === "historial" && <AdminHistorial db={db} mutate={mutate} />}
         {tab === "stock" && <AdminStock db={db} mutate={mutate} />}
         {tab === "gastos" && <AdminGastos db={db} mutate={mutate} />}
@@ -2283,10 +2601,20 @@ function AdminApp({ db, mutate, onLogout, offline }) {
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className="flex-1 flex flex-col items-center gap-0.5 py-2.5 flex-shrink-0"
+              className="flex-1 flex flex-col items-center gap-0.5 py-2.5 flex-shrink-0 relative"
               style={{ minWidth: 58 }}
             >
-              <Icon size={18} color={active ? C.primary : C.mutedLight} strokeWidth={active ? 2.4 : 2} />
+              <div className="relative">
+                <Icon size={18} color={active ? C.primary : C.mutedLight} strokeWidth={active ? 2.4 : 2} />
+                {t.badge > 0 && (
+                  <span
+                    className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center"
+                    style={{ background: C.warning, color: "#fff" }}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+              </div>
               <span className="text-[11px] font-semibold whitespace-nowrap" style={{ color: active ? C.primary : C.mutedLight }}>{t.label}</span>
             </button>
           );
@@ -2462,7 +2790,7 @@ function CalendarioAdmin({ fechaSeleccionada, onSeleccionar, visitas, gastos }) 
   );
 }
 
-function AdminDashboard({ db, mutate }) {
+function AdminDashboard({ db, mutate, onAbrirClienteAlerta = null }) {
   const hoy = hoyISO();
   const [rango, setRango] = useState("hoy"); // hoy | semana | mes | todo | dia
   const [fechaSeleccionada, setFechaSeleccionada] = useState(hoy);
@@ -2476,6 +2804,11 @@ function AdminDashboard({ db, mutate }) {
   const nuevosClientesHoy = useMemo(
     () => getNewClientsForDate(db.clientes, hoy, db.config.repartidores),
     [db.clientes, hoy, db.config.repartidores]
+  );
+
+  const alertasClientes = useMemo(
+    () => getPendingClientAdminAlerts(db.clientes, db.config.repartidores),
+    [db.clientes, db.config.repartidores]
   );
 
   function toggleMedidorDetalle(tipo) {
@@ -2706,6 +3039,12 @@ function AdminDashboard({ db, mutate }) {
           </div>
         </Card>
       )}
+
+      <AvisosRepartidoresCard
+        alertas={alertasClientes}
+        onVerCliente={onAbrirClienteAlerta}
+        onResolver={(clientId) => resolverAlertaAdminClienteEnDb(db, mutate, clientId)}
+      />
 
       {/* FILTROS RÁPIDOS */}
       <div className="flex gap-2 mb-3 overflow-x-auto">
@@ -4774,7 +5113,12 @@ function ClienteForm({
   );
 }
 
-function AdminClientes({ db, mutate }) {
+function AdminClientes({
+  db,
+  mutate,
+  clienteInicialId = null,
+  onConsumirClienteInicial = null,
+}) {
   const [busca, setBusca] = useState("");
   const [sheet, setSheet] = useState(null); // null | 'nuevo' | cliente
   const [confirmDel, setConfirmDel] = useState(null);
@@ -4787,6 +5131,12 @@ function AdminClientes({ db, mutate }) {
   const [diasAbiertos, setDiasAbiertos] = useState(
     () => new Set([diaSemanaHoy()])
   );
+
+  useEffect(() => {
+    if (!clienteInicialId) return;
+    setDetalleId(clienteInicialId);
+    onConsumirClienteInicial?.();
+  }, [clienteInicialId, onConsumirClienteInicial]);
 
   function toggleDia(dia) {
     setDiasAbiertos((prev) => {
@@ -4826,6 +5176,11 @@ function AdminClientes({ db, mutate }) {
   const clienteDetalle = detalleId
     ? db.clientes.find((c) => c.id === detalleId)
     : null;
+
+  const alertasClientes = useMemo(
+    () => getPendingClientAdminAlerts(db.clientes, db.config.repartidores),
+    [db.clientes, db.config.repartidores]
+  );
 
   const { clients: clientesConDeuda, total: totalDeudas } = summarizeClientsWithDebt(db.clientes);
   const fiadoPorReparto = useMemo(
@@ -5015,14 +5370,91 @@ function guardarCliente(f) {
     if (detalleId === c.id) setDetalleId(null);
   }
 
+  const confirmDelSheet = confirmDel && (() => {
+    const guardCliente = deleteClientGuard(confirmDel);
+    return (
+      <Sheet title="Eliminar cliente" onClose={() => setConfirmDel(null)}>
+        {!guardCliente.canDelete ? (
+          <>
+            <Card
+              style={{ background: C.warningBg, border: "none" }}
+              className="mb-3"
+            >
+              <div className="text-sm font-bold" style={{ color: C.warning }}>
+                No se puede eliminar este cliente.
+              </div>
+              <div className="text-xs mt-1" style={{ color: C.muted }}>
+                {guardCliente.hasDebt && guardCliente.hasContainers
+                  ? "Este cliente todavía registra saldo deudor y envases de la empresa en su poder."
+                  : guardCliente.hasDebt
+                  ? "Este cliente todavía registra un saldo deudor pendiente."
+                  : "La empresa todavía tiene envases en poder de este cliente."}
+              </div>
+              <div
+                className="font-bold text-sm mt-2 space-y-1"
+                style={{ color: C.danger }}
+              >
+                {guardCliente.hasDebt && (
+                  <div>
+                    Deuda pendiente: {formatMoney(guardCliente.debt)}
+                  </div>
+                )}
+                {totalEnvasesPrestados(
+                  envasesPermanentesDe(confirmDel)
+                ) > 0 && (
+                  <div>
+                    Permanentes: {textoEnvasesPrestados(
+                      envasesPermanentesDe(confirmDel)
+                    )}
+                  </div>
+                )}
+                {totalEnvasesPrestados(envasesExtraDe(confirmDel)) > 0 && (
+                  <div>
+                    Extras: {textoEnvasesPrestados(envasesExtraDe(confirmDel))}
+                  </div>
+                )}
+              </div>
+              <div className="text-xs mt-2" style={{ color: C.muted }}>
+                Primero regularizá {guardCliente.hasDebt && guardCliente.hasContainers ? "la deuda y la devolución de los envases" : guardCliente.hasDebt ? "el cobro o ajuste de la deuda" : "la devolución de los envases"} y después vas a poder eliminarlo.
+              </div>
+            </Card>
+            <Btn variant="ghost" full onClick={() => setConfirmDel(null)}>
+              Volver
+            </Btn>
+          </>
+        ) : (
+          <>
+            <div className="text-sm mb-4">
+              ¿Seguro que querés eliminar a <b>{confirmDel.nombre}</b>? Esta
+              acción no se puede deshacer.
+            </div>
+            <div className="flex gap-2">
+              <Btn variant="ghost" full onClick={() => setConfirmDel(null)}>
+                Cancelar
+              </Btn>
+              <Btn variant="danger" full onClick={() => eliminarCliente(confirmDel)}>
+                Eliminar
+              </Btn>
+            </div>
+          </>
+        )}
+      </Sheet>
+    );
+  })();
+
   if (clienteDetalle) {
     return (
       <div>
         <ClienteHistorial
           cliente={clienteDetalle}
           db={db}
+          isAdmin
           onBack={() => setDetalleId(null)}
           onEditar={() => setSheet(clienteDetalle)}
+          onEliminar={() => setConfirmDel(clienteDetalle)}
+          onResolverAlerta={() =>
+            resolverAlertaAdminClienteEnDb(db, mutate, clienteDetalle.id)
+          }
         />
         {sheet && (
           <Sheet
@@ -5041,6 +5473,7 @@ function guardarCliente(f) {
             />
           </Sheet>
         )}
+        {confirmDelSheet}
       </div>
     );
   }
@@ -5066,6 +5499,13 @@ function guardarCliente(f) {
           Nuevo
         </Btn>
       </div>
+
+      <AvisosRepartidoresCard
+        alertas={alertasClientes}
+        onVerCliente={(id) => setDetalleId(id)}
+        onResolver={(id) => resolverAlertaAdminClienteEnDb(db, mutate, id)}
+        className="mb-3"
+      />
 
       {clientesConDeuda.length > 0 && (
         <Card className="mb-3" style={{ background: C.dangerBg, border: `1px solid ${C.danger}` }}>
@@ -5424,6 +5864,15 @@ function guardarCliente(f) {
                                 {c.maquinaFrioCalor && (
                                   <Badge tone="accent">Máquina F/C</Badge>
                                 )}
+                                {hasActiveClientAlert(c) && (
+                                  <Badge tone="warning">
+                                    Aviso:{" "}
+                                    {clientAlertReasonLabel(
+                                      c.alertaAdmin?.motivo,
+                                      c.alertaAdmin?.motivoLabel
+                                    )}
+                                  </Badge>
+                                )}
                               </div>
                             </div>
 
@@ -5491,8 +5940,17 @@ function guardarCliente(f) {
                         <span>{c.telefono}</span>
                       </a>
                     )}
-                    <div className="mt-1">
+                    <div className="mt-1 flex flex-wrap gap-1">
                       <Badge tone="danger">Falta asignar día</Badge>
+                      {hasActiveClientAlert(c) && (
+                        <Badge tone="warning">
+                          Aviso:{" "}
+                          {clientAlertReasonLabel(
+                            c.alertaAdmin?.motivo,
+                            c.alertaAdmin?.motivoLabel
+                          )}
+                        </Badge>
+                      )}
                     </div>
                   </Card>
                 ))}
@@ -5520,77 +5978,7 @@ function guardarCliente(f) {
         </Sheet>
       )}
 
-      {confirmDel && (() => {
-        const guardCliente = deleteClientGuard(confirmDel);
-        return (
-          <Sheet title="Eliminar cliente" onClose={() => setConfirmDel(null)}>
-            {!guardCliente.canDelete ? (
-              <>
-                <Card
-                  style={{ background: C.warningBg, border: "none" }}
-                  className="mb-3"
-                >
-                  <div className="text-sm font-bold" style={{ color: C.warning }}>
-                    No se puede eliminar este cliente.
-                  </div>
-                  <div className="text-xs mt-1" style={{ color: C.muted }}>
-                    {guardCliente.hasDebt && guardCliente.hasContainers
-                      ? "Este cliente todavía registra saldo deudor y envases de la empresa en su poder."
-                      : guardCliente.hasDebt
-                      ? "Este cliente todavía registra un saldo deudor pendiente."
-                      : "La empresa todavía tiene envases en poder de este cliente."}
-                  </div>
-                  <div
-                    className="font-bold text-sm mt-2 space-y-1"
-                    style={{ color: C.danger }}
-                  >
-                    {guardCliente.hasDebt && (
-                      <div>
-                        Deuda pendiente: {formatMoney(guardCliente.debt)}
-                      </div>
-                    )}
-                    {totalEnvasesPrestados(
-                      envasesPermanentesDe(confirmDel)
-                    ) > 0 && (
-                      <div>
-                        Permanentes: {textoEnvasesPrestados(
-                          envasesPermanentesDe(confirmDel)
-                        )}
-                      </div>
-                    )}
-                    {totalEnvasesPrestados(envasesExtraDe(confirmDel)) > 0 && (
-                      <div>
-                        Extras: {textoEnvasesPrestados(envasesExtraDe(confirmDel))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-xs mt-2" style={{ color: C.muted }}>
-                    Primero regularizá {guardCliente.hasDebt && guardCliente.hasContainers ? "la deuda y la devolución de los envases" : guardCliente.hasDebt ? "el cobro o ajuste de la deuda" : "la devolución de los envases"} y después vas a poder eliminarlo.
-                  </div>
-                </Card>
-                <Btn variant="ghost" full onClick={() => setConfirmDel(null)}>
-                  Volver
-                </Btn>
-              </>
-            ) : (
-              <>
-                <div className="text-sm mb-4">
-                  ¿Seguro que querés eliminar a <b>{confirmDel.nombre}</b>? Esta
-                  acción no se puede deshacer.
-                </div>
-                <div className="flex gap-2">
-                  <Btn variant="ghost" full onClick={() => setConfirmDel(null)}>
-                    Cancelar
-                  </Btn>
-                  <Btn variant="danger" full onClick={() => eliminarCliente(confirmDel)}>
-                    Eliminar
-                  </Btn>
-                </div>
-              </>
-            )}
-          </Sheet>
-        );
-      })()}
+      {confirmDelSheet}
     </div>
   );
 }
@@ -5598,8 +5986,20 @@ function guardarCliente(f) {
 /* ---------- Historial de compras de un cliente (admin) ---------- */
 const NOMBRES_MES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
-function ClienteHistorial({ cliente, db, onBack, onEditar }) {
+function ClienteHistorial({
+  cliente,
+  db,
+  onBack,
+  onEditar,
+  isAdmin = false,
+  onEliminar = null,
+  onResolverAlerta = null,
+  onEnviarAlertaAdmin = null,
+  onCancelarAlertaAdmin = null,
+}) {
   const [mostrarRemitoFC, setMostrarRemitoFC] = useState(false);
+  const [mostrarAvisoAdmin, setMostrarAvisoAdmin] = useState(false);
+  const alertaActiva = hasActiveClientAlert(cliente) ? cliente.alertaAdmin : null;
   const alertaExtras = getPendingExtraContainersAlert(
     cliente,
     PRODUCTOS_RETORNABLES
@@ -5691,7 +6091,129 @@ function ClienteHistorial({ cliente, db, onBack, onEditar }) {
             <CalendarDays size={13} />
             <span>Agendar en Google Calendar</span>
           </a>
+
+          {!isAdmin && onEnviarAlertaAdmin && (
+            <button
+              type="button"
+              onClick={() => setMostrarAvisoAdmin(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium"
+              style={
+                alertaActiva
+                  ? {
+                      background: C.warningBg,
+                      color: C.warning,
+                      border: `1px solid ${C.border}`,
+                    }
+                  : {
+                      background: C.bg,
+                      color: C.muted,
+                      border: `1px solid ${C.border}`,
+                    }
+              }
+              title="Dejar un aviso interno para el administrador"
+            >
+              <Flag size={12} />
+              <span>{alertaActiva ? "Aviso enviado" : "Avisar a admin"}</span>
+            </button>
+          )}
         </div>
+
+        {alertaActiva && (
+          <div
+            className="rounded-xl px-3 py-2.5 mt-2.5"
+            style={{
+              background: C.warningBg,
+              border: `1px solid ${C.warning}`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div
+                className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5"
+                style={{ color: C.warning }}
+              >
+                <Flag size={12} />
+                <span>
+                  Aviso interno:{" "}
+                  {clientAlertReasonLabel(
+                    alertaActiva.motivo,
+                    alertaActiva.motivoLabel
+                  )}
+                </span>
+              </div>
+              <span className="text-[10px]" style={{ color: C.muted }}>
+                {alertaActiva.repartidorNombre || "Repartidor"}
+                {alertaActiva.creadaEl ? ` · ${fechaLegible(alertaActiva.creadaEl)}` : ""}
+              </span>
+            </div>
+
+            {alertaActiva.nota && (
+              <div className="text-xs mt-1.5" style={{ color: C.ink }}>
+                {alertaActiva.nota}
+              </div>
+            )}
+
+            {isAdmin ? (
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {onEditar && (
+                  <button
+                    type="button"
+                    onClick={onEditar}
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                    style={{ background: C.primary, color: "#fff" }}
+                  >
+                    <Edit2 size={12} />
+                    <span>Editar cliente</span>
+                  </button>
+                )}
+                {onEliminar && (
+                  <button
+                    type="button"
+                    onClick={onEliminar}
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                    style={{ background: C.dangerBg, color: C.danger, border: `1px solid ${C.danger}` }}
+                  >
+                    <Trash2 size={12} />
+                    <span>Eliminar</span>
+                  </button>
+                )}
+                {onResolverAlerta && (
+                  <button
+                    type="button"
+                    onClick={onResolverAlerta}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                    style={{ background: C.successBg, color: C.success, border: `1px solid ${C.border}` }}
+                  >
+                    <CheckCheck size={13} />
+                    <span>Marcar resuelto</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              onEnviarAlertaAdmin && (
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarAvisoAdmin(true)}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold"
+                    style={{ background: C.surface, color: C.ink, border: `1px solid ${C.border}` }}
+                  >
+                    Editar aviso
+                  </button>
+                  {onCancelarAlertaAdmin && (
+                    <button
+                      type="button"
+                      onClick={onCancelarAlertaAdmin}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold"
+                      style={{ background: C.surface, color: C.muted, border: `1px solid ${C.border}` }}
+                    >
+                      Quitar aviso
+                    </button>
+                  )}
+                </div>
+              )
+            )}
+          </div>
+        )}
 
         {alertaExtras.hasPendingExtras && (
           <div
@@ -5844,6 +6366,15 @@ function ClienteHistorial({ cliente, db, onBack, onEditar }) {
           subscription={currentSubscription}
           repartidorNombre={rep?.nombre || "Agua Lukas"}
           onClose={() => setMostrarRemitoFC(false)}
+        />
+      )}
+
+      {mostrarAvisoAdmin && onEnviarAlertaAdmin && (
+        <AvisoAdminSheet
+          cliente={cliente}
+          onClose={() => setMostrarAvisoAdmin(false)}
+          onGuardar={({ motivo, nota }) => onEnviarAlertaAdmin({ motivo, nota })}
+          onCancelarAviso={onCancelarAlertaAdmin}
         />
       )}
     </div>
@@ -7894,6 +8425,9 @@ function RepartidorClientes({ db, mutate, repartidor }) {
               )}
 
               {c.maquinaFrioCalor && <Badge tone="accent">Máquina F/C</Badge>}
+              {hasActiveClientAlert(c) && (
+                <Badge tone="muted">Aviso a admin</Badge>
+              )}
             </div>
 
             <div
@@ -7943,6 +8477,17 @@ function RepartidorClientes({ db, mutate, repartidor }) {
           db={db}
           onBack={() => setDetalleId(null)}
           onEditar={() => setSheet(clienteDetalle)}
+          onEnviarAlertaAdmin={({ motivo, nota }) =>
+            enviarAlertaAdminClienteEnDb(db, mutate, {
+              clientId: clienteDetalle.id,
+              motivo,
+              nota,
+              repartidor,
+            })
+          }
+          onCancelarAlertaAdmin={() =>
+            resolverAlertaAdminClienteEnDb(db, mutate, clienteDetalle.id)
+          }
         />
 
         {sheet && (
@@ -8268,6 +8813,25 @@ function RepartidorClientes({ db, mutate, repartidor }) {
               clienteId
             );
             if (actualizado) setClientePedidoHoy(actualizado);
+          }}
+          onEnviarAlertaAdmin={({ motivo, nota }) => {
+            const result = enviarAlertaAdminClienteEnDb(db, mutate, {
+              clientId: clienteParaVisitaSheet.id,
+              motivo,
+              nota,
+              repartidor,
+            });
+            if (result.ok && result.cliente) setClientePedidoHoy(result.cliente);
+            return result;
+          }}
+          onCancelarAlertaAdmin={() => {
+            const result = resolverAlertaAdminClienteEnDb(
+              db,
+              mutate,
+              clienteParaVisitaSheet.id
+            );
+            if (result.ok && result.cliente) setClientePedidoHoy(result.cliente);
+            return result;
           }}
           onClose={() => {
             setClientePedidoHoy(null);
@@ -8653,10 +9217,14 @@ function RepartidorRecorrido({
     return result;
   }
 
+  const activoActual = activo
+    ? (db.clientes || []).find((c) => c.id === activo.id) || activo
+    : null;
+
   const clienteParaSheet =
-    activo && visitaEditando
-      ? clienteAntesDeVisita(activo, visitaEditando)
-      : activo;
+    activoActual && visitaEditando
+      ? clienteAntesDeVisita(activoActual, visitaEditando)
+      : activoActual;
 
   return (
     <div>
@@ -9538,11 +10106,30 @@ function RepartidorRecorrido({
             );
             if (actualizado) setActivo(actualizado);
           }}
+          onEnviarAlertaAdmin={({ motivo, nota }) => {
+            const result = enviarAlertaAdminClienteEnDb(db, mutate, {
+              clientId: clienteParaSheet.id,
+              motivo,
+              nota,
+              repartidor,
+            });
+            if (result.ok && result.cliente) setActivo(result.cliente);
+            return result;
+          }}
+          onCancelarAlertaAdmin={() => {
+            const result = resolverAlertaAdminClienteEnDb(
+              db,
+              mutate,
+              clienteParaSheet.id
+            );
+            if (result.ok && result.cliente) setActivo(result.cliente);
+            return result;
+          }}
           onClose={() => {
             setActivo(null);
             setVisitaEditando(null);
           }}
-          onGuardar={(visita) => guardarVisita(activo, visita)}
+          onGuardar={(visita) => guardarVisita(activoActual, visita)}
         />
       )}
 
@@ -9767,6 +10354,9 @@ function ClienteVisitaCard({
             )}
 
             {cliente.notas && <Badge tone="muted">Nota</Badge>}
+            {hasActiveClientAlert(cliente) && (
+              <Badge tone="muted">Aviso a admin</Badge>
+            )}
           </div>
 
           {citaSabado && !pendienteAnterior && (
@@ -9846,11 +10436,15 @@ function VisitaSheet({
   subscriptions = [],
   modoCorreccionAdministrativa = false,
   onPasarExtrasAPermanentes = null,
+  onEnviarAlertaAdmin = null,
+  onCancelarAlertaAdmin = null,
   onClose,
   onGuardar,
 }) {
   const [extrasConvertidosLocal, setExtrasConvertidosLocal] = useState(false);
   const [mostrarRemitoFC, setMostrarRemitoFC] = useState(false);
+  const [mostrarAvisoAdmin, setMostrarAvisoAdmin] = useState(false);
+  const [feedbackAvisoAdmin, setFeedbackAvisoAdmin] = useState("");
   const clienteEfectivo = useMemo(
     () =>
       extrasConvertidosLocal
@@ -10718,7 +11312,47 @@ deudaCobrada: deudaCobradaFinal,
           <ClipboardList size={13} />
           <span>Remito y Firma F/C</span>
         </button>
+
+        {!modoCorreccionAdministrativa && onEnviarAlertaAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setFeedbackAvisoAdmin("");
+              setMostrarAvisoAdmin(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium"
+            style={
+              hasActiveClientAlert(cliente)
+                ? {
+                    background: C.warningBg,
+                    color: C.warning,
+                    border: `1px solid ${C.border}`,
+                  }
+                : {
+                    background: C.bg,
+                    color: C.muted,
+                    border: `1px solid ${C.border}`,
+                  }
+            }
+            title="Dejar un aviso interno para el administrador"
+          >
+            <Flag size={12} />
+            <span>
+              {hasActiveClientAlert(cliente) ? "Aviso enviado" : "Avisar a admin"}
+            </span>
+          </button>
+        )}
       </div>
+
+      {feedbackAvisoAdmin && (
+        <div
+          className="text-[11px] font-semibold mb-3 flex items-center gap-1"
+          style={{ color: C.success }}
+        >
+          <Check size={12} />
+          <span>{feedbackAvisoAdmin}</span>
+        </div>
+      )}
 
       {(totalEnvasesPrestados(permanentes) > 0 ||
         totalEnvasesPrestados(saldoActual) > 0) && (
@@ -12184,6 +12818,31 @@ deudaCobrada: deudaCobradaFinal,
           onClose={() => setMostrarRemitoFC(false)}
         />
       )}
+
+      {mostrarAvisoAdmin && onEnviarAlertaAdmin && (
+        <AvisoAdminSheet
+          cliente={cliente}
+          onClose={() => setMostrarAvisoAdmin(false)}
+          onGuardar={({ motivo, nota }) => {
+            const result = onEnviarAlertaAdmin({ motivo, nota });
+            if (result?.ok) {
+              setFeedbackAvisoAdmin("Aviso enviado al administrador.");
+            }
+            return result;
+          }}
+          onCancelarAviso={
+            onCancelarAlertaAdmin
+              ? () => {
+                  const result = onCancelarAlertaAdmin();
+                  if (result?.ok) {
+                    setFeedbackAvisoAdmin("Aviso quitado.");
+                  }
+                  return result;
+                }
+              : null
+          }
+        />
+      )}
     </Sheet>
   );
 }
@@ -12474,7 +13133,19 @@ export default function App() {
   }
 
   if (profile === "picker") {
-    return <ProfileSelect config={db.config} onPickAdmin={elegirAdmin} onPickRepartidor={elegirRepartidor} onSignOut={cerrarSesion} />;
+    const alertasAdminCount = getPendingClientAdminAlerts(
+      db.clientes,
+      db.config.repartidores
+    ).count;
+    return (
+      <ProfileSelect
+        config={db.config}
+        alertasAdminCount={alertasAdminCount}
+        onPickAdmin={elegirAdmin}
+        onPickRepartidor={elegirRepartidor}
+        onSignOut={cerrarSesion}
+      />
+    );
   }
 
   if (profile.type === "admin") {
