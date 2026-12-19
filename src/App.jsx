@@ -1212,6 +1212,23 @@ function BrandMark({ size = 22, color = C.accent }) {
   return <Droplet size={size} color={color} fill={color} fillOpacity={0.18} strokeWidth={2.2} />;
 }
 
+function VersionCornerBadge() {
+  return (
+    <div className="flex justify-end px-4 pt-3">
+      <span
+        className="text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap"
+        style={{
+          color: C.muted,
+          background: C.surface,
+          border: `1px solid ${C.border}`,
+        }}
+      >
+        Versión {APP_VERSION}
+      </span>
+    </div>
+  );
+}
+
 function pasarExtrasAPermanentesEnDb(db, mutate, clienteId) {
   if (!clienteId) return null;
   const next = clone(db);
@@ -1638,6 +1655,7 @@ function ProfileSelect({
 }) {
   return (
     <Screen>
+      <VersionCornerBadge />
       <div className="flex-1 flex flex-col justify-center px-6">
         <div className="flex flex-col items-center mb-8">
           <div className="w-16 h-16 rounded-3xl flex items-center justify-center mb-3" style={{ background: C.primaryDark }}>
@@ -1754,6 +1772,7 @@ function LoginGate({ onLogin }) {
 
   return (
     <Screen>
+      <VersionCornerBadge />
       <div className="flex-1 flex flex-col justify-center px-6">
         <div className="flex flex-col items-center mb-8">
           <div className="w-16 h-16 rounded-3xl flex items-center justify-center mb-3" style={{ background: C.primaryDark }}>
@@ -1819,7 +1838,19 @@ function AdminGate({ config, onUnlock, onBack, onSetPin }) {
 
   return (
     <Screen>
-      <TopBar title="Administrador" onBack={onBack} tone="dark" />
+      <TopBar
+        title="Administrador"
+        onBack={onBack}
+        tone="dark"
+        right={
+          <span
+            className="text-[10px] font-semibold mr-1 whitespace-nowrap"
+            style={{ color: "#B8CBD1" }}
+          >
+            Versión {APP_VERSION}
+          </span>
+        }
+      />
       <div className="flex-1 flex flex-col justify-center px-6">
         <div className="flex flex-col items-center mb-6">
           <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3" style={{ background: C.accentSoft }}>
