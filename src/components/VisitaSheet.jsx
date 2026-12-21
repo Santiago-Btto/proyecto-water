@@ -1127,7 +1127,10 @@ export default function VisitaSheet({
     });
 
     if (!built.ok) {
-      setErrorStock(built.error);
+      setErrorStock(
+        built.error ||
+          "No se pudo preparar la visita. Revisá los datos antes de guardar."
+      );
       return;
     }
 
@@ -1155,7 +1158,12 @@ export default function VisitaSheet({
       save: () => onGuardar(visita),
       setPending: setGuardando,
     });
-    if (!result.ok) setErrorStock(result.inlineError);
+    if (!result.ok) {
+      setErrorStock(
+        result.inlineError ||
+          "No se pudo guardar la visita. Intentá nuevamente."
+      );
+    }
   }
 
   return (

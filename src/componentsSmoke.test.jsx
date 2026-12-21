@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AdminGate, LoginGate, ProfileSelect } from "./App";
+import { AdminGate, ErrorBoundary, LoginGate, ProfileSelect } from "./App";
 import AdminApp from "./components/AdminApp";
 import RepartidorApp, { guardarClienteDeRepartidor } from "./components/RepartidorApp";
 import ClienteForm from "./components/ClienteForm";
@@ -387,5 +387,12 @@ describe("SSR renderizado de componentes modulares e insights", () => {
     });
     expect(blocked.ok).toBe(false);
     expect(blocked.error).toContain("No hay suficientes");
+
+    const boundaryHtml = renderToStaticMarkup(
+      <ErrorBoundary onReset={() => {}}>
+        <div>Contenido seguro</div>
+      </ErrorBoundary>
+    );
+    expect(boundaryHtml).toContain("Contenido seguro");
   });
 });
