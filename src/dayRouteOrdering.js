@@ -79,3 +79,71 @@ export function ubicarClienteEnDia({
     };
   });
 }
+
+/**
+ * Intercambia la posición de un cliente con su vecino inmediato ("arriba" o "abajo")
+ * dentro del recorrido del día para su repartidor y normaliza 1..N solo en ese día.
+ */
+export function moverClienteEnDia({
+  clientes = [],
+  clientId,
+  repartidorId,
+  dia,
+  direccion = "arriba",
+}) {
+  if (!clientId || !dia) {
+    return { changed: false, clientes, updatedIds: [] };
+  }
+
+  const targetClient = (clientes || []).find((c) => c.id === clientId);
+  const effectiveDriverId = repartidorId ?? targetClient?.repartidorId;
+  if (!targetClient || !effectiveDriverId || !(targetClient.diasVisita || []).includes(dia)) {
+    return { changed: false, clientes, updatedIds: [] };
+  }
+
+  const rutaOrdenada = ordenarClientesPorDia(
+    clientes.filter(
+      (item) =>
+        item.repartidorId === effectiveDriverId &&
+        (item.diasVisita || []).includes(dia)
+    ),
+    dia
+  );
+
+  const currentIndex = rutaOrdenada.findIndex((item) => item.id === clientId);
+  const swapIndex =
+    direccion === "arriba" ? currentIndex - 1 : direccion === "abajo" ? currentIndex + 1 : -1;
+
+  if (currentIndex < 0 || swapIndex < 0 || swapIndex >= rutaOrdenada.length) {
+    return { changed: false, clientes, updatedIds: [] };
+  }
+
+  const nextRoute = rutaOrdenada.slice();
+  const [moved] = nextRoute.splice(currentIndex, 1);
+  nextRoute.splice(swapIndex, 0, moved);
+
+  const orderById = new Map(
+    nextRoute.map((item, idx) => [item.id, idx + 1])
+  );
+  const updatedIds = [];
+
+  const nextClientes = clientes.map((item) => {
+    const newOrder = orderById.get(item.id);
+    if (!newOrder) return item;
+    if (Number(item?.ordenPorDia?.[dia]) === newOrder) return item;
+    updatedIds.push(item.id);
+    return {
+      ...item,
+      ordenPorDia: {
+        ...(item.ordenPorDia || {}),
+        [dia]: newOrder,
+      },
+    };
+  });
+
+  return {
+    changed: updatedIds.length > 0,
+    clientes: nextClientes,
+    updatedIds,
+  };
+}
