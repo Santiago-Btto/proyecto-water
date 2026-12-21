@@ -152,7 +152,7 @@ import { Badge, Btn, Card, EmptyState, Field, Input, Meter, Screen, Sheet, TopBa
 import { getClientDebtAging, getInactiveClients } from "../clientDeliveryInsights";
 import ClienteForm from "./ClienteForm";
 import ClienteHistorial from "./ClienteHistorial";
-import VisitaSheet from "./VisitaSheet";
+import VisitaSheet, { MostrarMasClientes } from "./VisitaSheet";
 
 function AdminSuscripciones({ db, mutate }) {
   const [nombre, setNombre] = useState("");
@@ -265,8 +265,14 @@ function AdminSuscripciones({ db, mutate }) {
 /* ============================================================
    APP ADMINISTRADOR
    ============================================================ */
-export default function AdminApp({ db, mutate, onLogout, offline }) {
-  const [tab, setTab] = useState("inicio");
+export default function AdminApp({
+  db,
+  mutate,
+  onLogout,
+  offline,
+  initialTab = "inicio",
+}) {
+  const [tab, setTab] = useState(initialTab);
 
   const tabs = [
     { key: "inicio", label: "Inicio", icon: BarChart3 },

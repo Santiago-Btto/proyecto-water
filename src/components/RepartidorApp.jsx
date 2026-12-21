@@ -87,8 +87,15 @@ export function guardarClienteDeRepartidor({ db, mutate, repartidorId, formData 
   return result;
 }
 
-export default function RepartidorApp({ db, mutate, repartidor, onLogout, offline }) {
-  const [vista, setVista] = useState("inicio"); // inicio | clientes | recorrido
+export default function RepartidorApp({
+  db,
+  mutate,
+  repartidor,
+  onLogout,
+  offline,
+  initialVista = "inicio",
+}) {
+  const [vista, setVista] = useState(initialVista); // inicio | clientes | recorrido
 
   const misClientes = db.clientes.filter(
     (c) => c.repartidorId === repartidor.id
@@ -2007,7 +2014,7 @@ function RepartidorRecorrido({
             setActivo(null);
             setVisitaEditando(null);
           }}
-          onGuardar={(visita) => guardarVisita(activo, visita)}
+          onGuardar={(visita) => guardarVisita(clienteParaSheet, visita)}
         />
       )}
 

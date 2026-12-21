@@ -1,13 +1,14 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AdminGate, LoginGate, ProfileSelect } from "./App";
+import { AdminGate, ErrorBoundary, LoginGate, ProfileSelect } from "./App";
 import AdminApp from "./components/AdminApp";
 import RepartidorApp, { guardarClienteDeRepartidor } from "./components/RepartidorApp";
 import ClienteForm from "./components/ClienteForm";
 import ClienteHistorial from "./components/ClienteHistorial";
-import VisitaSheet, { ClienteVisitaCard } from "./components/VisitaSheet";
+import VisitaSheet, { ClienteVisitaCard, construirVisitaParaGuardar } from "./components/VisitaSheet";
 import { DEFAULT_CONFIG } from "./constants";
+import { applyDeliveryVisitMutation, submitVisit } from "./operationalIntegrity";
 import { hoyISO } from "./utils/formatters";
 
 function daysAgoISO(days) {
@@ -204,8 +205,9 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     expect(sheetHtml).toContain("Deuda anterior");
   });
 
-  it("renderiza ClienteHistorial, AdminApp y RepartidorApp completos", () => {
+  it("renderiza ClienteHistorial, todas las pestañas de AdminApp y vistas de RepartidorApp", () => {
     const db = createFixtureDb();
+    db.stock = [{ id: "rep-1", b20: 10, b12: 5, sifon: 12, esqueletos: 1 }];
     const histHtml = renderToStaticMarkup(
       <ClienteHistorial
         cliente={db.clientes[0]}
@@ -217,23 +219,56 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     expect(histHtml).toContain("María Gómez");
     expect(histHtml).toContain("hace 7 días");
 
-    const adminHtml = renderToStaticMarkup(
-      <AdminApp db={db} mutate={() => {}} onLogout={() => {}} offline={false} />
+    const boundaryHtml = renderToStaticMarkup(
+      <ErrorBoundary onReset={() => {}}>
+        <div>Contenido seguro</div>
+      </ErrorBoundary>
     );
-    expect(adminHtml).toContain("Administrador");
-    expect(adminHtml).toContain("Plata en la calle");
+    expect(boundaryHtml).toContain("Contenido seguro");
 
-    const repHtml = renderToStaticMarkup(
-      <RepartidorApp
-        db={db}
-        mutate={() => {}}
-        repartidor={db.config.repartidores[0]}
-        onLogout={() => {}}
-        offline={false}
-      />
-    );
-    expect(repHtml).toContain("Marcos");
-    expect(repHtml).toContain("Empezar recorrido");
+    const adminTabs = [
+      { tab: "inicio", text: "Plata en la calle" },
+      { tab: "estadisticas", text: "Estadísticas" },
+      { tab: "clientes", text: "María Gómez" },
+      { tab: "historial", text: "Movimientos de envases" },
+      { tab: "stock", text: "Stock" },
+      { tab: "gastos", text: "Gastos" },
+      { tab: "suscripciones", text: "Promociones de máquina F/C" },
+      { tab: "ajustes", text: "Ajustes" },
+    ];
+    for (const { tab, text } of adminTabs) {
+      const html = renderToStaticMarkup(
+        <AdminApp
+          db={db}
+          mutate={() => {}}
+          onLogout={() => {}}
+          offline={false}
+          initialTab={tab}
+        />
+      );
+      expect(html).toContain("Administrador");
+      expect(html).toContain(text);
+    }
+
+    const repViews = [
+      { vista: "inicio", text: "Empezar recorrido" },
+      { vista: "clientes", text: "María Gómez" },
+      { vista: "recorrido", text: "Volver a inicio" },
+    ];
+    for (const { vista, text } of repViews) {
+      const repHtml = renderToStaticMarkup(
+        <RepartidorApp
+          db={db}
+          mutate={() => {}}
+          repartidor={db.config.repartidores[0]}
+          onLogout={() => {}}
+          offline={false}
+          initialVista={vista}
+        />
+      );
+      expect(repHtml).toContain("Marcos");
+      expect(repHtml).toContain(text);
+    }
 
     let savedDb = null;
     const saveRes = guardarClienteDeRepartidor({
@@ -250,5 +285,114 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     });
     expect(saveRes.ok).toBe(true);
     expect(savedDb.clientes.some((c) => c.nombre === "Nuevo Cliente Smoke")).toBe(true);
+  });
+
+  it("construye y guarda visitas con venta, fiado/cobro, no-venta y valida stock o retiros", async () => {
+    const db = createFixtureDb();
+    db.stock = [{ id: "rep-1", b20: 10, b12: 5, sifon: 12 }];
+    const cliente = db.clientes[0];
+
+    const construida = construirVisitaParaGuardar({
+      cliente,
+      items: [{ tipo: "b20", cantidad: 2, precioUnitario: 3500 }],
+      extrasPrestados: { b20: 1, b12: 0, sifon: 0 },
+      extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+      permanentes: cliente.envasesPermanentes,
+      saldoActual: cliente.envasesExtra,
+      stockActivo: true,
+      stockRepartidor: db.stock[0],
+      registraVenta: true,
+      quotaPreview: { excess: 2, attribution: null },
+      totalVentaNormal: 7000,
+      metodoPagoFinal: "efectivo",
+      pagadoFinal: 7000,
+      deudaCobradaPrevista: 4500,
+      deudaGeneradaPrevista: 0,
+      saldoBaseEditado: 4500,
+      deudaBase: 4500,
+      cobrarDeuda: true,
+      montoDeuda: 4500,
+      metodoDeuda: "efectivo",
+      nuevoId: "vis-nueva",
+      fechaHoy: "2026-10-21",
+      diaHoy: "Miércoles",
+      now: 2000,
+    });
+    expect(construida.ok).toBe(true);
+    expect(construida.visita.total).toBe(7000);
+    expect(construida.visita.pagos).toEqual({ efectivo: 11500 });
+
+    let nextDb = null;
+    const submitRes = await submitVisit({
+      sale: {
+        vendio: true,
+        items: construida.visita.items,
+        total: construida.visita.total,
+        subscriptionAttribution: null,
+        freeProductKeys: [],
+      },
+      save: () =>
+        applyDeliveryVisitMutation({
+          state: db,
+          visit: construida.visita,
+          mutate: (updated) => {
+            nextDb = updated;
+          },
+        }),
+    });
+    expect(submitRes.ok).toBe(true);
+    expect(nextDb.visitas.some((v) => v.id === "vis-nueva")).toBe(true);
+    expect(nextDb.clientes.find((c) => c.id === cliente.id).deudaAcumulada).toBe(0);
+    expect(nextDb.stock[0].b20).toBe(9);
+
+    const noVenta = construirVisitaParaGuardar({
+      cliente,
+      items: [],
+      permanentes: cliente.envasesPermanentes,
+      saldoActual: cliente.envasesExtra,
+      stockActivo: true,
+      stockRepartidor: db.stock[0],
+      registraVenta: false,
+      saldoBaseEditado: 4500,
+      deudaBase: 4500,
+      notas: "Volver más tarde",
+      nuevoId: "vis-noventa",
+    });
+    expect(noVenta.ok).toBe(true);
+    const submitNoVenta = await submitVisit({
+      sale: { vendio: false, items: [], total: 0 },
+      save: () => ({ ok: true }),
+    });
+    expect(submitNoVenta.ok).toBe(true);
+
+    const sinStock = construirVisitaParaGuardar({
+      cliente,
+      extrasPrestados: { b20: 99, b12: 0, sifon: 0 },
+      permanentes: cliente.envasesPermanentes,
+      saldoActual: cliente.envasesExtra,
+      stockActivo: true,
+      stockRepartidor: db.stock[0],
+      registraVenta: false,
+    });
+    expect(sinStock.ok).toBe(false);
+    expect(sinStock.error).toContain("No hay suficientes Bidón 20L");
+
+    const retiroExcesivo = construirVisitaParaGuardar({
+      cliente,
+      extrasRetirados: { b20: 10, b12: 0, sifon: 0 },
+      permanentes: cliente.envasesPermanentes,
+      saldoActual: cliente.envasesExtra,
+      stockActivo: false,
+      registraVenta: false,
+    });
+    expect(retiroExcesivo.ok).toBe(false);
+    expect(retiroExcesivo.error).toContain("No podés retirar 10");
+
+    const ventaVacia = await submitVisit({
+      sale: { vendio: true, items: [], total: 0 },
+      save: () => ({ ok: true }),
+    });
+    expect(ventaVacia.ok).toBe(false);
+    expect(ventaVacia.inlineError).toContain("necesita al menos un producto");
   });
 });

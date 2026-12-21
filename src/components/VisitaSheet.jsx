@@ -401,6 +401,181 @@ export function esVolverMasTarde(visita) {
   );
 }
 
+/**
+ * Valida existencias de envases, retiros y cobros de deuda y construye el
+ * documento de visita listo para persistir desde VisitaSheet.
+ */
+export function construirVisitaParaGuardar({
+  cliente,
+  visitaInicial = null,
+  items = [],
+  extrasPrestados = {},
+  extrasRetirados = {},
+  permanentes = {},
+  saldoActual = {},
+  stockActivo = false,
+  stockRepartidor = {},
+  registraVenta = true,
+  quotaPreview = { excess: 0, attribution: null },
+  totalVentaNormal = 0,
+  metodoPagoFinal = "efectivo",
+  pagadoFinal = 0,
+  deudaCobradaPrevista = 0,
+  deudaGeneradaPrevista = 0,
+  saldoBaseEditado = 0,
+  deudaBase = 0,
+  cobrarDeuda = false,
+  montoDeuda = 0,
+  metodoDeuda = "efectivo",
+  notas = "",
+  volverSabado = false,
+  fechaVolverSabado = null,
+  fechaHoy = hoyISO(),
+  diaHoy = diaSemanaHoy(),
+  now = Date.now(),
+  nuevoId = uid(),
+}) {
+  // Los únicos movimientos que cambian el stock físico de envases
+  // de la camioneta son los extras prestados o retirados.
+  if (stockActivo) {
+    for (const p of PRODUCTOS_RETORNABLES) {
+      const prestados = Number(extrasPrestados[p.key]) || 0;
+      const retirados = Number(extrasRetirados[p.key]) || 0;
+      const disponible = Number(stockRepartidor?.[p.key]) || 0;
+
+      // Lo retirado vuelve a la camioneta y puede compensar
+      // un préstamo realizado en la misma visita.
+      const disponibleFinal = disponible + retirados;
+
+      if (prestados > disponibleFinal) {
+        return {
+          ok: false,
+          error: `No hay suficientes ${p.label} para prestar. La camioneta tiene ${disponible}, retira ${retirados} y estás intentando prestar ${prestados}.`,
+        };
+      }
+    }
+  }
+
+  // Se pueden retirar envases EXTRA y, si no alcanzan,
+  // también PERMANENTES. Nunca más de los que el cliente tiene en total.
+  for (const p of PRODUCTOS_RETORNABLES) {
+    const extraActual = Number(saldoActual[p.key]) || 0;
+    const permanenteActual = Number(permanentes[p.key]) || 0;
+    const totalCliente = extraActual + permanenteActual;
+    const retirados = Number(extrasRetirados[p.key]) || 0;
+
+    if (retirados > totalCliente) {
+      return {
+        ok: false,
+        error: `${cliente.nombre} tiene ${totalCliente} ${p.label} en total (${extraActual} extra + ${permanenteActual} permanentes). No podés retirar ${retirados}.`,
+      };
+    }
+  }
+
+  // Repartimos lo retirado: primero salen extras y después permanentes.
+  const extrasRetiradosSeparados = stockVacio();
+  const permanentesRetiradosSeparados = stockVacio();
+
+  PRODUCTOS_RETORNABLES.forEach((p) => {
+    const totalRetirado = Number(extrasRetirados[p.key]) || 0;
+    const extraActual = Number(saldoActual[p.key]) || 0;
+
+    const deExtras = Math.min(totalRetirado, extraActual);
+    const dePermanentes = Math.max(0, totalRetirado - deExtras);
+
+    extrasRetiradosSeparados[p.key] = deExtras;
+    permanentesRetiradosSeparados[p.key] = dePermanentes;
+  });
+
+  // Usamos exactamente los mismos valores que se muestran
+  // en la previsualización de "Saldo final".
+  const saldoManualFinal = saldoBaseEditado;
+  const deudaCobradaFinal = deudaCobradaPrevista;
+  const deudaGeneradaFinal = deudaGeneradaPrevista;
+  const montoDeudaSolicitado = cobrarDeuda
+    ? Math.max(0, Number(montoDeuda) || 0)
+    : 0;
+
+  // No permitimos cobrar más deuda de la que
+  // el cliente tiene registrada en este momento.
+  if (montoDeudaSolicitado > saldoManualFinal) {
+    return {
+      ok: false,
+      error: `No podés cobrar ${formatMoney(
+        montoDeudaSolicitado
+      )}. El saldo pendiente actual es ${formatMoney(saldoManualFinal)}.`,
+    };
+  }
+
+  // Puede ser positivo o negativo.
+  // Ej:
+  // tenía $0 y ponemos $15.000  => +15.000
+  // tenía $20.000 y ponemos $15.000 => -5.000
+  const ajusteDeudaManual = saldoManualFinal - deudaBase;
+
+  const visita = {
+    id: visitaInicial?.id || nuevoId,
+    clienteId: cliente.id,
+    clienteNombre: cliente.nombre,
+    repartidorId: cliente.repartidorId || visitaInicial?.repartidorId || "",
+    fecha: visitaInicial?.fecha || fechaHoy,
+    diaSemana: visitaInicial?.diaSemana || diaHoy,
+    vendio: registraVenta,
+    items: registraVenta
+      ? items.map((item) =>
+          item.tipo === "b20" ? { ...item, cantidad: quotaPreview.excess } : item
+        )
+      : [],
+    subscriptionAttribution: quotaPreview.attribution,
+    extrasPrestados: {
+      b20: Number(extrasPrestados.b20) || 0,
+      b12: Number(extrasPrestados.b12) || 0,
+      sifon: Number(extrasPrestados.sifon) || 0,
+    },
+    extrasRetirados: {
+      b20: Number(extrasRetiradosSeparados.b20) || 0,
+      b12: Number(extrasRetiradosSeparados.b12) || 0,
+      sifon: Number(extrasRetiradosSeparados.sifon) || 0,
+    },
+    permanentesRetirados: {
+      b20: Number(permanentesRetiradosSeparados.b20) || 0,
+      b12: Number(permanentesRetiradosSeparados.b12) || 0,
+      sifon: Number(permanentesRetiradosSeparados.sifon) || 0,
+    },
+    total: registraVenta ? totalVentaNormal : 0,
+    metodoPago: registraVenta && totalVentaNormal > 0 ? metodoPagoFinal : null,
+    pagos:
+      registraVenta &&
+      totalVentaNormal > 0 &&
+      metodoPagoFinal !== "deuda" &&
+      pagadoFinal > 0
+        ? { [metodoPagoFinal]: pagadoFinal }
+        : {},
+    // Deuda NUEVA generada por esta venta.
+    // Ej.: 7 sifones × $1.200 fiados = $8.400.
+    deudaGenerada: deudaGeneradaFinal,
+    ajusteDeudaManual,
+    deudaCobrada: deudaCobradaFinal,
+    metodoDeuda: deudaCobradaFinal > 0 ? metodoDeuda : null,
+    notas,
+    volverSabadoFecha: volverSabado ? fechaVolverSabado : null,
+    timestamp: visitaInicial?.timestamp || now,
+    editadoEl: visitaInicial ? now : null,
+  };
+
+  // Las visitas nuevas ya no usan "retornos".
+  // Si estamos editando una visita antigua, al guardarla queda
+  // migrada automáticamente al nuevo modelo de extras.
+  if (visita.deudaCobrada) {
+    visita.pagos = {
+      ...visita.pagos,
+      [metodoDeuda]: (visita.pagos[metodoDeuda] || 0) + visita.deudaCobrada,
+    };
+  }
+
+  return { ok: true, visita };
+}
+
 export default function VisitaSheet({
   cliente,
   visitaInicial = null,
@@ -877,151 +1052,44 @@ useEffect(() => {
   async function guardar() {
     setErrorStock("");
 
-    // Los únicos movimientos que cambian el stock físico de envases
-    // de la camioneta son los extras prestados o retirados.
-    if (stockActivo) {
-      for (const p of PRODUCTOS_RETORNABLES) {
-        const prestados =
-          Number(extrasPrestados[p.key]) || 0;
-        const retirados =
-          Number(extrasRetirados[p.key]) || 0;
-        const disponible =
-          Number(stockRepartidor?.[p.key]) || 0;
-
-        // Lo retirado vuelve a la camioneta y puede compensar
-        // un préstamo realizado en la misma visita.
-        const disponibleFinal =
-          disponible + retirados;
-
-        if (prestados > disponibleFinal) {
-          setErrorStock(
-            `No hay suficientes ${p.label} para prestar. La camioneta tiene ${disponible}, retira ${retirados} y estás intentando prestar ${prestados}.`
-          );
-          return;
-        }
-      }
-    }
-
-    // Se pueden retirar envases EXTRA y, si no alcanzan,
-    // también PERMANENTES. Nunca más de los que el cliente tiene en total.
-    for (const p of PRODUCTOS_RETORNABLES) {
-      const extraActual = Number(saldoActual[p.key]) || 0;
-      const permanenteActual = Number(permanentes[p.key]) || 0;
-      const totalCliente = extraActual + permanenteActual;
-      const retirados = Number(extrasRetirados[p.key]) || 0;
-
-      if (retirados > totalCliente) {
-        setErrorStock(
-          `${cliente.nombre} tiene ${totalCliente} ${p.label} en total (${extraActual} extra + ${permanenteActual} permanentes). No podés retirar ${retirados}.`
-        );
-        return;
-      }
-    }
-
-    // Repartimos lo retirado: primero salen extras y después permanentes.
-    const extrasRetiradosSeparados = stockVacio();
-    const permanentesRetiradosSeparados = stockVacio();
-
-    PRODUCTOS_RETORNABLES.forEach((p) => {
-      const totalRetirado = Number(extrasRetirados[p.key]) || 0;
-      const extraActual = Number(saldoActual[p.key]) || 0;
-
-      const deExtras = Math.min(totalRetirado, extraActual);
-      const dePermanentes = Math.max(0, totalRetirado - deExtras);
-
-      extrasRetiradosSeparados[p.key] = deExtras;
-      permanentesRetiradosSeparados[p.key] = dePermanentes;
-    });
-
-    // Usamos exactamente los mismos valores que se muestran
-    // en la previsualización de "Saldo final".
-    const saldoManualFinal = saldoBaseEditado;
-    const deudaCobradaFinal = deudaCobradaPrevista;
-    const deudaGeneradaFinal = deudaGeneradaPrevista;
-    const montoDeudaSolicitado = cobrarDeuda
-      ? Math.max(0, Number(montoDeuda) || 0)
-      : 0;
-
-// No permitimos cobrar más deuda de la que
-// el cliente tiene registrada en este momento.
-if (montoDeudaSolicitado > saldoManualFinal) {
-  setErrorStock(
-    `No podés cobrar ${formatMoney(
-      montoDeudaSolicitado
-    )}. El saldo pendiente actual es ${formatMoney(
-      saldoManualFinal
-    )}.`
-  );
-  return;
-}
-
-// Puede ser positivo o negativo.
-// Ej:
-// tenía $0 y ponemos $15.000  => +15.000
-// tenía $20.000 y ponemos $15.000 => -5.000
-const ajusteDeudaManual =
-  saldoManualFinal - deudaBase;
-
-    const visita = {
-      id: visitaInicial?.id || uid(),
-      clienteId: cliente.id,
-      clienteNombre: cliente.nombre,
-      repartidorId: cliente.repartidorId,
-      fecha: visitaInicial?.fecha || hoyISO(),
-      diaSemana: visitaInicial?.diaSemana || diaSemanaHoy(),
-      vendio: registraVenta,
-      items: registraVenta ? items.map((item) => item.tipo === "b20" ? { ...item, cantidad: quotaPreview.excess } : item) : [],
-      subscriptionAttribution: subscriptionAttributionFinal,
-      extrasPrestados: {
-        b20: Number(extrasPrestados.b20) || 0,
-        b12: Number(extrasPrestados.b12) || 0,
-        sifon: Number(extrasPrestados.sifon) || 0,
+    const construccion = construirVisitaParaGuardar({
+      cliente,
+      visitaInicial,
+      items,
+      extrasPrestados,
+      extrasRetirados,
+      permanentes,
+      saldoActual,
+      stockActivo,
+      stockRepartidor,
+      registraVenta,
+      quotaPreview: {
+        ...quotaPreview,
+        attribution: subscriptionAttributionFinal,
       },
-      extrasRetirados: {
-        b20: Number(extrasRetiradosSeparados.b20) || 0,
-        b12: Number(extrasRetiradosSeparados.b12) || 0,
-        sifon: Number(extrasRetiradosSeparados.sifon) || 0,
-      },
-      permanentesRetirados: {
-        b20: Number(permanentesRetiradosSeparados.b20) || 0,
-        b12: Number(permanentesRetiradosSeparados.b12) || 0,
-        sifon: Number(permanentesRetiradosSeparados.sifon) || 0,
-      },
-      total: registraVenta ? totalVentaNormal : 0,
-      metodoPago: registraVenta && totalVentaNormal > 0 ? metodoPagoFinal : null,
-      pagos:
-        registraVenta && totalVentaNormal > 0 && metodoPagoFinal !== "deuda" && pagadoFinal > 0
-          ? { [metodoPagoFinal]: pagadoFinal }
-          : {},
-      // Deuda NUEVA generada por esta venta.
-      // Ej.: 7 sifones × $1.200 fiados = $8.400.
-      deudaGenerada: deudaGeneradaFinal,
-      ajusteDeudaManual,
-
-deudaCobrada: deudaCobradaFinal,
-
-      metodoDeuda: deudaCobradaFinal > 0
-        ? metodoDeuda
-        : null,
+      totalVentaNormal,
+      metodoPagoFinal,
+      pagadoFinal,
+      deudaCobradaPrevista,
+      deudaGeneradaPrevista,
+      saldoBaseEditado,
+      deudaBase,
+      cobrarDeuda,
+      montoDeuda,
+      metodoDeuda,
       notas,
-      volverSabadoFecha: volverSabado ? fechaVolverSabado : null,
-      timestamp:
-        visitaInicial?.timestamp || Date.now(),
-      editadoEl: visitaInicial ? Date.now() : null,
-    };
-
-    // Las visitas nuevas ya no usan "retornos".
-    // Si estamos editando una visita antigua, al guardarla queda
-    // migrada automáticamente al nuevo modelo de extras.
-    if (visita.deudaCobrada) {
-      visita.pagos = {
-        ...visita.pagos,
-        [metodoDeuda]:
-          (visita.pagos[metodoDeuda] || 0) +
-          visita.deudaCobrada,
-      };
+      volverSabado,
+      fechaVolverSabado,
+    });
+    if (!construccion.ok) {
+      setErrorStock(
+        construccion.error ||
+          "No se pudo preparar la visita. Revisá los datos antes de guardar."
+      );
+      return;
     }
 
+    const { visita } = construccion;
     const result = await submitVisit({
       sale: {
         vendio: registraVenta,
@@ -1042,7 +1110,12 @@ deudaCobrada: deudaCobradaFinal,
       save: () => onGuardar(visita),
       setPending: setGuardando,
     });
-    if (!result.ok) setErrorStock(result.inlineError);
+    if (!result.ok) {
+      setErrorStock(
+        result.inlineError ||
+          "No se pudo guardar la visita. Intentá nuevamente."
+      );
+    }
   }
 
   return (

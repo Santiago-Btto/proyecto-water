@@ -48,6 +48,56 @@ import {
 const AdminApp = lazy(() => import("./components/AdminApp"));
 const RepartidorApp = lazy(() => import("./components/RepartidorApp"));
 
+export class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error("Error inesperado en la pantalla:", error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <Screen>
+          <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+            <AlertCircle size={28} color={C.danger} />
+            <div className="text-sm font-bold mt-2">
+              Ocurrió un error al mostrar esta pantalla
+            </div>
+            <div className="text-xs mt-1 mb-4" style={{ color: C.muted }}>
+              {String(this.state.error?.message || this.state.error)}
+            </div>
+            <div className="flex gap-2">
+              <Btn onClick={() => this.setState({ error: null })}>
+                Reintentar
+              </Btn>
+              {this.props.onReset && (
+                <Btn
+                  variant="ghost"
+                  onClick={() => {
+                    this.setState({ error: null });
+                    this.props.onReset();
+                  }}
+                >
+                  Cambiar perfil
+                </Btn>
+              )}
+            </div>
+          </div>
+        </Screen>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function LoadingScreen({ label = "Cargando…" }) {
   return (
     <Screen>
@@ -707,14 +757,16 @@ export default function App() {
       );
     }
     return (
-      <Suspense fallback={<LoadingScreen label="Abriendo panel de administrador…" />}>
-        <AdminApp
-          db={db}
-          mutate={mutate}
-          onLogout={salirDelPerfil}
-          offline={offline}
-        />
-      </Suspense>
+      <ErrorBoundary onReset={salirDelPerfil}>
+        <Suspense fallback={<LoadingScreen label="Abriendo panel de administrador…" />}>
+          <AdminApp
+            db={db}
+            mutate={mutate}
+            onLogout={salirDelPerfil}
+            offline={offline}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -735,15 +787,17 @@ export default function App() {
       );
     }
     return (
-      <Suspense fallback={<LoadingScreen label="Cargando recorrido…" />}>
-        <RepartidorApp
-          db={db}
-          mutate={mutate}
-          repartidor={rep}
-          onLogout={salirDelPerfil}
-          offline={offline}
-        />
-      </Suspense>
+      <ErrorBoundary onReset={salirDelPerfil}>
+        <Suspense fallback={<LoadingScreen label="Cargando recorrido…" />}>
+          <RepartidorApp
+            db={db}
+            mutate={mutate}
+            repartidor={rep}
+            onLogout={salirDelPerfil}
+            offline={offline}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
