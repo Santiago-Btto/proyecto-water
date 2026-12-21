@@ -114,8 +114,9 @@ export default function RepartidorApp({
   repartidor,
   onLogout,
   offline,
+  initialVista = "inicio",
 }) {
-  const [vista, setVista] = useState("inicio"); // inicio | clientes | recorrido
+  const [vista, setVista] = useState(initialVista); // inicio | clientes | recorrido
 
   const misClientes = useMemo(
     () => (db.clientes || []).filter((c) => c.repartidorId === repartidor.id),

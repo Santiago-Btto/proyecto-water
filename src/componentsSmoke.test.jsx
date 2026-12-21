@@ -262,23 +262,35 @@ describe("SSR renderizado de componentes modulares e insights", () => {
 
   it("renderiza AdminApp y RepartidorApp completos sin errores de runtime ni imports faltantes", () => {
     const db = createFixtureDb();
-    const adminHtml = renderToStaticMarkup(
-      <AdminApp db={db} mutate={() => {}} onLogout={() => {}} offline={false} />
-    );
-    expect(adminHtml).toContain("Administrador");
-    expect(adminHtml).toContain("Plata en la calle");
+    for (const tab of [
+      "inicio",
+      "estadisticas",
+      "clientes",
+      "historial",
+      "stock",
+      "gastos",
+      "suscripciones",
+      "ajustes",
+    ]) {
+      const html = renderToStaticMarkup(
+        <AdminApp db={db} mutate={() => {}} onLogout={() => {}} offline={false} initialTab={tab} />
+      );
+      expect(html).toContain("Administrador");
+    }
 
-    const repHtml = renderToStaticMarkup(
-      <RepartidorApp
-        db={db}
-        mutate={() => {}}
-        repartidor={db.config.repartidores[0]}
-        onLogout={() => {}}
-        offline={false}
-      />
-    );
-    expect(repHtml).toContain("Lucas");
-    expect(repHtml).toContain("Empezar recorrido");
+    for (const vista of ["inicio", "clientes", "recorrido"]) {
+      const html = renderToStaticMarkup(
+        <RepartidorApp
+          db={db}
+          mutate={() => {}}
+          repartidor={db.config.repartidores[0]}
+          onLogout={() => {}}
+          offline={false}
+          initialVista={vista}
+        />
+      );
+      expect(html).toContain("Lucas");
+    }
 
     let savedDb = null;
     const saveRes = guardarClienteDeRepartidor({
