@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronRight,
   Lock,
+  RefreshCw,
   Truck,
   UserCog,
   WifiOff,
@@ -27,7 +28,15 @@ import {
   serializarPerfilActivo,
 } from "./authAccess";
 import { PERSISTENCIA_SESION } from "./authSessionPersistence";
-import { APP_VERSION } from "./appVersion";
+import { APP_VARIANT, APP_VERSION } from "./appVersion";
+import {
+  buildUpdatedMinAppVersionsConfig,
+  consumeAutoReloadAllowance,
+  fetchPublishedVersion,
+  forceAppUpdate,
+  refreshServiceWorkers,
+  resolveVersionUpdateState,
+} from "./versionGuard";
 import { getPendingClientAdminAlerts } from "./clientAdminAlerts";
 import {
   commitStateChangesBatch,
@@ -113,6 +122,71 @@ function LoadingScreen({ label = "Cargando…" }) {
         </div>
         <div className="text-xs" style={{ color: C.muted }}>
           {label}
+        </div>
+      </div>
+    </Screen>
+  );
+}
+
+export function UpdateRequiredScreen({
+  currentVersion = APP_VERSION,
+  targetVersion,
+  offline = false,
+  updating = false,
+  onUpdate,
+}) {
+  return (
+    <Screen>
+      <VersionCornerBadge />
+      <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+        <div
+          className="w-16 h-16 rounded-3xl flex items-center justify-center mb-4"
+          style={{ background: C.accentSoft }}
+        >
+          <RefreshCw
+            size={28}
+            color={C.primary}
+            className={updating ? "animate-spin" : ""}
+          />
+        </div>
+        <div className="font-extrabold text-lg mb-1" style={{ color: C.ink }}>
+          Actualización obligatoria
+        </div>
+        <div className="text-xs mb-3" style={{ color: C.muted }}>
+          Hay una nueva versión disponible ({targetVersion}). Estás usando la
+          versión {currentVersion}.
+        </div>
+        <div
+          className="rounded-xl p-3 text-xs mb-5 max-w-xs"
+          style={{
+            background: C.warningBg,
+            color: C.warning,
+            border: `1px solid ${C.border}`,
+          }}
+        >
+          Para evitar errores al registrar visitas o guardar cambios, tenés que
+          actualizar la aplicación antes de continuar. Tus datos ya guardados no
+          se pierden.
+        </div>
+        {offline && (
+          <div
+            className="text-xs font-semibold mb-3"
+            style={{ color: C.danger }}
+          >
+            Sin conexión en este momento. Conectate a internet y tocá Actualizar
+            ahora.
+          </div>
+        )}
+        <div className="w-full max-w-xs">
+          <Btn
+            full
+            size="lg"
+            icon={RefreshCw}
+            disabled={updating || offline}
+            onClick={onUpdate}
+          >
+            {updating ? "Actualizando…" : "Actualizar ahora"}
+          </Btn>
         </div>
       </div>
     </Screen>
@@ -446,6 +520,8 @@ export default function App() {
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
   const [periodoRevision, setPeriodoRevision] = useState(() => getPeriod());
+  const [serverVersionPayload, setServerVersionPayload] = useState(null);
+  const [updatingApp, setUpdatingApp] = useState(false);
 
   const applyDbSnapshot = useCallback((updater) => {
     setDb((prevDb) => {
@@ -490,6 +566,84 @@ export default function App() {
       window.removeEventListener("offline", onOffline);
     };
   }, []);
+
+  useEffect(() => {
+    let activo = true;
+
+    async function verificarVersionPublicada() {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      await refreshServiceWorkers();
+      const res = await fetchPublishedVersion();
+      if (!activo || !res.ok) return;
+      setServerVersionPayload(res.payload);
+    }
+
+    verificarVersionPublicada();
+    const interval = setInterval(verificarVersionPublicada, 120_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") verificarVersionPublicada();
+    };
+    window.addEventListener("focus", verificarVersionPublicada);
+    window.addEventListener("online", verificarVersionPublicada);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      activo = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", verificarVersionPublicada);
+      window.removeEventListener("online", verificarVersionPublicada);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextConfig = buildUpdatedMinAppVersionsConfig({
+      config: db.config,
+      variant: APP_VARIANT,
+      currentVersion: APP_VERSION,
+      serverVersion: serverVersionPayload?.version || null,
+      isProd: Boolean(import.meta.env?.PROD),
+      isOffline: offline,
+      isAuthenticated: esSesionAutenticada(authUser),
+    });
+    if (!nextConfig || loading) return;
+    mutate({ ...db, config: nextConfig });
+  }, [authUser, loading, offline, db, mutate, serverVersionPayload]);
+
+  const versionStatus = resolveVersionUpdateState({
+    currentVersion: APP_VERSION,
+    currentVariant: APP_VARIANT,
+    serverPayload: serverVersionPayload,
+    firestoreMinAppVersions: db.config?.minAppVersions,
+  });
+
+  const isInitialScreen =
+    !authReady ||
+    !esSesionAutenticada(authUser) ||
+    loading ||
+    profile === null ||
+    profile === "picker" ||
+    (profile?.type === "admin" && !adminUnlocked);
+
+  useEffect(() => {
+    if (!versionStatus.updateRequired || offline || !isInitialScreen) return;
+    if (
+      consumeAutoReloadAllowance({
+        targetVersion: versionStatus.targetVersion,
+      })
+    ) {
+      setUpdatingApp(true);
+      forceAppUpdate({
+        targetVersion: versionStatus.targetVersion,
+        cacheBust: true,
+      });
+    }
+  }, [
+    versionStatus.updateRequired,
+    versionStatus.targetVersion,
+    offline,
+    isInitialScreen,
+  ]);
 
   useEffect(() => {
     let activo = true;
@@ -711,6 +865,27 @@ export default function App() {
     setAdminUnlocked(false);
     localStorage.removeItem("repartoAgua_perfilActivo");
     sessionStorage.removeItem("adminUnlocked");
+  }
+
+  function ejecutarActualizacionObligatoria() {
+    if (offline) return;
+    setUpdatingApp(true);
+    forceAppUpdate({
+      targetVersion: versionStatus.targetVersion,
+      cacheBust: true,
+    });
+  }
+
+  if (versionStatus.updateRequired) {
+    return (
+      <UpdateRequiredScreen
+        currentVersion={APP_VERSION}
+        targetVersion={versionStatus.targetVersion}
+        offline={offline}
+        updating={updatingApp}
+        onUpdate={ejecutarActualizacionObligatoria}
+      />
+    );
   }
 
   if (!authReady) {

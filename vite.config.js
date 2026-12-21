@@ -1,13 +1,56 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+import { APP_VARIANT, APP_VERSION } from "./src/appVersion.js";
+
+function versionManifestPlugin() {
+  const payload = JSON.stringify(
+    { version: APP_VERSION, variant: APP_VARIANT },
+    null,
+    2
+  );
+
+  return {
+    name: "reparto-version-manifest",
+    configureServer(server) {
+      server.middlewares.use("/version.json", (_req, res) => {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader(
+          "Cache-Control",
+          "no-store, no-cache, must-revalidate, max-age=0"
+        );
+        res.end(payload);
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: payload,
+      });
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
+    versionManifestPlugin(),
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon-192.png", "icon-512.png"],
+      workbox: {
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        navigateFallbackDenylist: [/^\/version\.json$/],
+        runtimeCaching: [
+          {
+            urlPattern: /\/version\.json(\?.*)?$/,
+            handler: "NetworkOnly",
+          },
+        ],
+      },
       manifest: {
         name: "Reparto de Agua",
         short_name: "Reparto Agua",

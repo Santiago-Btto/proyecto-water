@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AdminGate, ErrorBoundary, LoginGate, ProfileSelect } from "./App";
+import { AdminGate, ErrorBoundary, LoginGate, ProfileSelect, UpdateRequiredScreen } from "./App";
 import AdminApp from "./components/AdminApp";
 import RepartidorApp, { guardarClienteDeRepartidor } from "./components/RepartidorApp";
 import ClienteForm from "./components/ClienteForm";
@@ -394,5 +394,18 @@ describe("SSR renderizado de componentes modulares e insights", () => {
       </ErrorBoundary>
     );
     expect(boundaryHtml).toContain("Contenido seguro");
+
+    const updateHtml = renderToStaticMarkup(
+      <UpdateRequiredScreen
+        currentVersion="1.1.12"
+        targetVersion="1.1.13"
+        offline={false}
+        updating={false}
+        onUpdate={() => {}}
+      />
+    );
+    expect(updateHtml).toContain("Actualización obligatoria");
+    expect(updateHtml).toContain("1.1.13");
+    expect(updateHtml).toContain("Actualizar ahora");
   });
 });
