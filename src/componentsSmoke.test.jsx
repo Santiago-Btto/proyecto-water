@@ -14,6 +14,7 @@ import RemitoFrioCalorSheet from "./components/RemitoFrioCalorSheet";
 import AvisoAdminSheet from "./components/AvisoAdminSheet";
 import RecuperarRepartidoresCard from "./components/RecuperarRepartidoresCard";
 import { DEFAULT_CONFIG } from "./constants";
+import { dismissRecoveryNotice, getRecoverySignature } from "./driverRecovery";
 import { hoyISO } from "./utils/formatters";
 import { getPendingClientAdminAlerts } from "./clientAdminAlerts";
 
@@ -425,5 +426,26 @@ describe("SSR renderizado de componentes modulares e insights", () => {
     expect(recHtml).toContain("Lucas");
     expect(recHtml).toContain("Restaurar estos precios");
     expect(recHtml).toContain("Activar stock");
+    expect(recHtml).toContain("Quitar este aviso");
+
+    const sig = getRecoverySignature({
+      orphanIds: ["rep-1"],
+      needsPrices: true,
+      needsStock: true,
+    });
+    const recDismissedHtml = renderToStaticMarkup(
+      <RecuperarRepartidoresCard
+        db={{
+          ...dbSinRep,
+          config: dismissRecoveryNotice({
+            config: dbSinRep.config,
+            signature: sig,
+          }),
+        }}
+        mutate={() => {}}
+        defaultDriverName="Lucas"
+      />
+    );
+    expect(recDismissedHtml).toBe("");
   });
 });
