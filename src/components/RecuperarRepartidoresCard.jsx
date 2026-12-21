@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { AlertCircle, RotateCcw, X } from "lucide-react";
 import { C, PRODUCTOS } from "../constants";
 import { clone, formatMoney } from "../utils/formatters";
 import {
+  dismissRecoveryNotice,
   findOrphanedDriverProfiles,
+  getRecoverySignature,
   hasAnyConfiguredPrice,
   hasNonEmptyStock,
   inferPricesFromVisits,
+  isRecoveryDismissed,
   restoreDriverProfile,
 } from "../driverRecovery";
 import { Btn, Card, Input } from "./ui";
@@ -37,8 +40,15 @@ export default function RecuperarRepartidoresCard({
   const needsStockReactivation =
     !db?.config?.stockActivo && hasNonEmptyStock(db?.stock);
 
+  const signature = getRecoverySignature({
+    orphanIds: orphans.map((o) => o.id),
+    needsPrices: needsPrices && hasInferredPrices,
+    needsStock: needsStockReactivation,
+  });
+
   const [namesById, setNamesById] = useState({});
   const [errorMsg, setErrorMsg] = useState("");
+  const [dismissedLocalSig, setDismissedLocalSig] = useState("");
 
   useEffect(() => {
     setNamesById((prev) => {
@@ -58,11 +68,21 @@ export default function RecuperarRepartidoresCard({
   }, [orphans.map((o) => o.id).join("|"), defaultDriverName]);
 
   if (
-    orphans.length === 0 &&
-    !(needsPrices && hasInferredPrices) &&
-    !needsStockReactivation
+    !signature ||
+    dismissedLocalSig === signature ||
+    isRecoveryDismissed({ config: db?.config, signature })
   ) {
     return null;
+  }
+
+  function handleDismiss() {
+    setDismissedLocalSig(signature);
+    const next = clone(db);
+    next.config = dismissRecoveryNotice({
+      config: next.config || {},
+      signature,
+    });
+    mutate(next);
   }
 
   function handleRestoreDriver(orphanId) {
@@ -104,17 +124,28 @@ export default function RecuperarRepartidoresCard({
         border: `1.5px solid ${C.warning}`,
       }}
     >
-      <div className="flex items-start gap-2 mb-2">
-        <AlertCircle size={18} color={C.warning} className="flex-shrink-0 mt-0.5" />
-        <div>
-          <div className="text-sm font-extrabold" style={{ color: C.warning }}>
-            Recuperación de perfiles y ajustes
-          </div>
-          <div className="text-xs mt-0.5" style={{ color: C.ink }}>
-            Tus clientes, visitas y stock están a salvo en la base de datos.
-            Podés restaurar los vínculos originales con un toque.
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="flex items-start gap-2">
+          <AlertCircle size={18} color={C.warning} className="flex-shrink-0 mt-0.5" />
+          <div>
+            <div className="text-sm font-extrabold" style={{ color: C.warning }}>
+              Recuperación de perfiles y ajustes
+            </div>
+            <div className="text-xs mt-0.5" style={{ color: C.ink }}>
+              Tus clientes, visitas y stock están a salvo en la base de datos.
+              Podés restaurar los vínculos originales con un toque.
+            </div>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={handleDismiss}
+          aria-label="Quitar aviso"
+          title="Quitar aviso"
+          className="p-1 rounded-lg active:bg-black/5 flex-shrink-0"
+        >
+          <X size={16} color={C.muted} />
+        </button>
       </div>
 
       {orphans.length > 0 && (
@@ -202,6 +233,17 @@ export default function RecuperarRepartidoresCard({
           </Btn>
         </div>
       )}
+
+      <div className="mt-3 flex justify-end">
+        <button
+          type="button"
+          onClick={handleDismiss}
+          className="text-xs font-semibold underline"
+          style={{ color: C.muted }}
+        >
+          Quitar este aviso
+        </button>
+      </div>
     </Card>
   );
 }

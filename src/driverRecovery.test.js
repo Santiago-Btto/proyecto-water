@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  dismissRecoveryNotice,
   findOrphanedDriverProfiles,
+  getRecoverySignature,
   hasAnyConfiguredPrice,
   hasNonEmptyStock,
   inferPricesFromVisits,
+  isRecoveryDismissed,
   restoreDriverProfile,
 } from "./driverRecovery";
 
@@ -93,5 +96,27 @@ describe("driverRecovery", () => {
     expect(hasAnyConfiguredPrice({ b20: 3500 })).toBe(true);
     expect(hasNonEmptyStock([{ id: "rep-1", b20: 0 }])).toBe(false);
     expect(hasNonEmptyStock([{ id: "rep-1", b20: 5 }])).toBe(true);
+  });
+
+  it("permite ocultar la notificación de recuperación guardando su firma en config", () => {
+    const signature = getRecoverySignature({
+      orphanIds: ["rep-1"],
+      needsPrices: true,
+      needsStock: false,
+    });
+    expect(signature).toBe("drivers:rep-1|prices");
+    expect(isRecoveryDismissed({ config: {}, signature })).toBe(false);
+
+    const updatedConfig = dismissRecoveryNotice({
+      config: { adminPin: "1234" },
+      signature,
+    });
+    expect(isRecoveryDismissed({ config: updatedConfig, signature })).toBe(true);
+    expect(
+      isRecoveryDismissed({
+        config: updatedConfig,
+        signature: "drivers:rep-2",
+      })
+    ).toBe(false);
   });
 });

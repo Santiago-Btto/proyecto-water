@@ -164,3 +164,28 @@ export function hasNonEmptyStock(stock = []) {
       (Number(item?.esqueletos) || 0) > 0
   );
 }
+
+export function getRecoverySignature({
+  orphanIds = [],
+  needsPrices = false,
+  needsStock = false,
+} = {}) {
+  const parts = [];
+  const cleanIds = [...new Set((orphanIds || []).map((id) => String(id || "").trim()).filter(Boolean))].sort();
+  if (cleanIds.length) parts.push(`drivers:${cleanIds.join(",")}`);
+  if (needsPrices) parts.push("prices");
+  if (needsStock) parts.push("stock");
+  return parts.join("|");
+}
+
+export function isRecoveryDismissed({ config = {}, signature = "" } = {}) {
+  if (!signature) return true;
+  return config?.recoveryDismissedSignature === signature;
+}
+
+export function dismissRecoveryNotice({ config = {}, signature = "" } = {}) {
+  return {
+    ...config,
+    recoveryDismissedSignature: signature,
+  };
+}

@@ -10,6 +10,7 @@ import RecuperarRepartidoresCard from "./components/RecuperarRepartidoresCard";
 import VisitaSheet, { ClienteVisitaCard, construirVisitaParaGuardar } from "./components/VisitaSheet";
 import { DEFAULT_CONFIG } from "./constants";
 import { applyDeliveryVisitMutation, submitVisit } from "./operationalIntegrity";
+import { dismissRecoveryNotice, getRecoverySignature } from "./driverRecovery";
 import { hoyISO } from "./utils/formatters";
 
 function daysAgoISO(days) {
@@ -256,6 +257,27 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     expect(recHtml).toContain("Marcos");
     expect(recHtml).toContain("Restaurar estos precios");
     expect(recHtml).toContain("Activar stock");
+    expect(recHtml).toContain("Quitar este aviso");
+
+    const sig = getRecoverySignature({
+      orphanIds: ["rep-1"],
+      needsPrices: true,
+      needsStock: true,
+    });
+    const recDismissedHtml = renderToStaticMarkup(
+      <RecuperarRepartidoresCard
+        db={{
+          ...dbSinRep,
+          config: dismissRecoveryNotice({
+            config: dbSinRep.config,
+            signature: sig,
+          }),
+        }}
+        mutate={() => {}}
+        defaultDriverName="Marcos"
+      />
+    );
+    expect(recDismissedHtml).toBe("");
 
     const adminTabs = [
       { tab: "inicio", text: "Plata en la calle" },
