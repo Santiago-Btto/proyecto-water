@@ -4,6 +4,7 @@ import {
   commitBatchOperations,
   diffArrayById,
   sanitizeForFirestore,
+  updateMinAppVersionField,
 } from "./firestorePersistence";
 
 describe("firestorePersistence", () => {
@@ -138,5 +139,31 @@ describe("firestorePersistence", () => {
     expect(batches[1].calls[1].ref).toBe("repartoAgua/config");
     expect(batches[0].commit).toHaveBeenCalledTimes(1);
     expect(batches[1].commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates only value.minAppVersions.<variant> without touching repartidores or adminPin", async () => {
+    const updateDocFn = vi.fn(async () => {});
+    class FakeFieldPath {
+      constructor(...segments) {
+        this.segments = segments;
+      }
+    }
+
+    const ok = await updateMinAppVersionField({
+      firestoreDb: { tag: "db" },
+      docFn: (_db, col, id) => `${col}/${id}`,
+      updateDocFn,
+      fieldPathCtor: FakeFieldPath,
+      collectionPrefix: "repartoAgua",
+      variant: "agua-lukas",
+      version: "1.1.14",
+    });
+
+    expect(ok).toBe(true);
+    expect(updateDocFn).toHaveBeenCalledTimes(1);
+    const [refArg, pathArg, valArg] = updateDocFn.mock.calls[0];
+    expect(refArg).toBe("repartoAgua/config");
+    expect(pathArg.segments).toEqual(["value", "minAppVersions", "agua-lukas"]);
+    expect(valArg).toBe("1.1.14");
   });
 });

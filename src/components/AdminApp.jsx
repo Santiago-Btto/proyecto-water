@@ -69,7 +69,7 @@ import {
   urlGoogleMaps,
   urlWhatsApp,
 } from "../utils/formatters";
-import { APP_VERSION } from "../appVersion";
+import { APP_VARIANT, APP_VERSION } from "../appVersion";
 import {
   applyDeliveryVisitMutation,
   deleteClientGuard,
@@ -180,6 +180,7 @@ import { getClientDebtAging, getInactiveClients } from "../clientDeliveryInsight
 import { Badge, Btn, Card, EmptyState, Field, Input, Meter, Screen, Sheet, TopBar } from "./ui";
 import RemitoFrioCalorSheet from "./RemitoFrioCalorSheet";
 import AvisosRepartidoresCard from "./AvisosRepartidoresCard";
+import RecuperarRepartidoresCard from "./RecuperarRepartidoresCard";
 import ClienteForm from "./ClienteForm";
 import ClienteHistorial from "./ClienteHistorial";
 import VisitaSheet, { MostrarMasClientes } from "./VisitaSheet";
@@ -758,6 +759,11 @@ export default function AdminApp({ db, mutate, onLogout, offline, initialTab = "
         }
       />
       <div className="app-content flex-1 overflow-y-auto px-4 py-4">
+        <RecuperarRepartidoresCard
+          db={db}
+          mutate={mutate}
+          defaultDriverName={APP_VARIANT === "agua-lukas" ? "Lucas" : "Marcos"}
+        />
         {tab === "inicio" && (
           <AdminDashboard
             db={db}
@@ -5213,6 +5219,14 @@ function AdminAjustes({ db, mutate }) {
   const [pinActual, setPinActual] = useState("");
   const [pinNuevo, setPinNuevo] = useState("");
   const [pinMsg, setPinMsg] = useState("");
+
+  useEffect(() => {
+    setPrecios(db.config.precios);
+  }, [db.config.precios]);
+
+  useEffect(() => {
+    setPreciosRotos(normalizarPreciosEnvasesRotos(db.config.preciosEnvasesRotos));
+  }, [db.config.preciosEnvasesRotos]);
 
   function abrirConfirmarEliminarRepartidor(r) {
     const otro = (db.config.repartidores || []).find((item) => item.id !== r.id);

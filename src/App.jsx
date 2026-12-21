@@ -43,6 +43,7 @@ import {
   migrarEnvasesClientesSiHaceFalta,
   migrarFormatoViejoSiHaceFalta,
   migrarStockViejoSiHaceFalta,
+  publishMinAppVersion,
   subscribeCollection,
   subscribeConfigDoc,
 } from "./firestorePersistence";
@@ -507,6 +508,8 @@ function createInitialDb() {
 
 export default function App() {
   const [loading, setLoading] = useState(true);
+  const [dbLoaded, setDbLoaded] = useState(false);
+  const [configDocExists, setConfigDocExists] = useState(false);
   const [db, setDb] = useState(createInitialDb);
   const dbRef = useRef(db);
   const [profile, setProfile] = useState(null); // null(cargando) | 'picker' | {type:'admin'} | {type:'repartidor', id}
@@ -597,6 +600,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!dbLoaded || !configDocExists) return;
     const nextConfig = buildUpdatedMinAppVersionsConfig({
       config: db.config,
       variant: APP_VARIANT,
@@ -606,9 +610,26 @@ export default function App() {
       isOffline: offline,
       isAuthenticated: esSesionAutenticada(authUser),
     });
-    if (!nextConfig || loading) return;
-    mutate({ ...db, config: nextConfig });
-  }, [authUser, loading, offline, db, mutate, serverVersionPayload]);
+    if (!nextConfig) return;
+    publishMinAppVersion(APP_VARIANT, APP_VERSION).then((ok) => {
+      if (!ok) return;
+      applyDbSnapshot((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          minAppVersions: nextConfig.minAppVersions,
+        },
+      }));
+    });
+  }, [
+    authUser,
+    dbLoaded,
+    configDocExists,
+    offline,
+    db.config,
+    serverVersionPayload,
+    applyDbSnapshot,
+  ]);
 
   const versionStatus = resolveVersionUpdateState({
     currentVersion: APP_VERSION,
@@ -689,15 +710,20 @@ export default function App() {
   useEffect(() => {
     if (!esSesionAutenticada(authUser)) {
       setLoading(false);
+      setDbLoaded(false);
+      setConfigDocExists(false);
       return undefined;
     }
 
     setLoading(true);
+    setDbLoaded(false);
+    setConfigDocExists(false);
     const loaded = new Set();
     function markLoaded(key) {
       loaded.add(key);
       if (loaded.size === 7) {
         setLoading(false);
+        setDbLoaded(true);
       }
     }
 
@@ -765,7 +791,7 @@ export default function App() {
       ),
       subscribeConfigDoc(
         clone(DEFAULT_CONFIG),
-        (v) => {
+        (v, meta = {}) => {
           const normalizada = {
             ...clone(DEFAULT_CONFIG),
             ...v,
@@ -778,6 +804,7 @@ export default function App() {
               ...(v?.stockTotal || {}),
             },
           };
+          setConfigDocExists(Boolean(meta.exists));
           applyDbSnapshot((p) => ({ ...p, config: normalizada }));
           markLoaded("config");
           setConnError(null);
@@ -790,7 +817,7 @@ export default function App() {
   }, [authUser?.uid, applyDbSnapshot]);
 
   useEffect(() => {
-    if (!esSesionAutenticada(authUser) || loading) return;
+    if (!esSesionAutenticada(authUser) || loading || !dbLoaded) return;
     const renewal = renewMonthlySubscriptions({
       clients: db.clientes,
       subscriptions: db.subscriptions,
@@ -808,10 +835,10 @@ export default function App() {
       subscriptions: renewal.subscriptions,
       visitas: renewal.visits,
     });
-  }, [authUser?.uid, loading, db, mutate, periodoRevision]);
+  }, [authUser?.uid, loading, dbLoaded, db, mutate, periodoRevision]);
 
   useEffect(() => {
-    if (!esSesionAutenticada(authUser) || loading) return;
+    if (!esSesionAutenticada(authUser) || loading || !dbLoaded) return;
     const scheduled = generateInstallmentExpenses({
       plans: db.config.gastosEnCuotas || [],
       expenses: db.gastos,
@@ -950,7 +977,10 @@ export default function App() {
             sessionStorage.setItem("adminUnlocked", "true");
           }}
           onSetPin={(pin) => {
-            mutate({ ...db, config: { ...db.config, adminPin: pin } });
+            mutate((prevDb) => ({
+              ...prevDb,
+              config: { ...prevDb.config, adminPin: pin },
+            }));
             setAdminUnlocked(true);
             sessionStorage.setItem("adminUnlocked", "true");
           }}
@@ -980,7 +1010,7 @@ export default function App() {
             <AlertCircle size={28} color={C.danger} />
             <div className="text-sm font-bold mt-2">Tu perfil ya no existe</div>
             <div className="text-xs mb-4" style={{ color: C.muted }}>
-              Puede que el administrador lo haya eliminado.
+              Puede que falte recuperarlo en Administrador o que lo hayan eliminado.
             </div>
             <Btn onClick={salirDelPerfil}>Volver a elegir perfil</Btn>
           </div>

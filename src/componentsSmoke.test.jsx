@@ -12,6 +12,7 @@ import { collectBatchOperations } from "./firestorePersistence";
 import AvisosRepartidoresCard from "./components/AvisosRepartidoresCard";
 import RemitoFrioCalorSheet from "./components/RemitoFrioCalorSheet";
 import AvisoAdminSheet from "./components/AvisoAdminSheet";
+import RecuperarRepartidoresCard from "./components/RecuperarRepartidoresCard";
 import { DEFAULT_CONFIG } from "./constants";
 import { hoyISO } from "./utils/formatters";
 import { getPendingClientAdminAlerts } from "./clientAdminAlerts";
@@ -407,5 +408,22 @@ describe("SSR renderizado de componentes modulares e insights", () => {
     expect(updateHtml).toContain("Actualización obligatoria");
     expect(updateHtml).toContain("1.1.13");
     expect(updateHtml).toContain("Actualizar ahora");
+
+    const dbSinRep = {
+      ...db,
+      stock: [{ id: "rep-1", b20: 8, b12: 2, sifon: 5, esqueletos: 1 }],
+      config: { ...DEFAULT_CONFIG, repartidores: [] },
+    };
+    const recHtml = renderToStaticMarkup(
+      <RecuperarRepartidoresCard
+        db={dbSinRep}
+        mutate={() => {}}
+        defaultDriverName="Lucas"
+      />
+    );
+    expect(recHtml).toContain("Recuperación de perfiles y ajustes");
+    expect(recHtml).toContain("Lucas");
+    expect(recHtml).toContain("Restaurar estos precios");
+    expect(recHtml).toContain("Activar stock");
   });
 });
