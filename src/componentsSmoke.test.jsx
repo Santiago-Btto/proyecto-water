@@ -6,7 +6,9 @@ import AdminApp from "./components/AdminApp";
 import RepartidorApp, { guardarClienteDeRepartidor } from "./components/RepartidorApp";
 import ClienteForm from "./components/ClienteForm";
 import ClienteHistorial from "./components/ClienteHistorial";
-import VisitaSheet, { ClienteVisitaCard } from "./components/VisitaSheet";
+import VisitaSheet, { ClienteVisitaCard, construirVisitaParaGuardar } from "./components/VisitaSheet";
+import { applyDeliveryVisitMutation, submitVisit } from "./operationalIntegrity";
+import { collectBatchOperations } from "./firestorePersistence";
 import AvisosRepartidoresCard from "./components/AvisosRepartidoresCard";
 import RemitoFrioCalorSheet from "./components/RemitoFrioCalorSheet";
 import AvisoAdminSheet from "./components/AvisoAdminSheet";
@@ -293,5 +295,85 @@ describe("SSR renderizado de componentes modulares e insights", () => {
     });
     expect(saveRes.ok).toBe(true);
     expect(savedDb.clientes.some((c) => c.nombre === "Nuevo Cliente Smoke")).toBe(true);
+  });
+
+  it("construye y guarda visitas completas sin bloquear ventas normales ni con envases rotos", async () => {
+    const db = createFixtureDb();
+    const cliente = db.clientes[0];
+
+    const built = construirVisitaParaGuardar({
+      cliente,
+      stockActivo: db.config.stockActivo,
+      stockRepartidor: { b20: 10, b12: 5, sifon: 12 },
+      saldoActual: cliente.envasesExtra,
+      permanentes: cliente.envasesPermanentes,
+      extrasPrestados: { b20: 0, b12: 0, sifon: 0 },
+      extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+      envasesRotos: { b20: 1, b12: 0, sifon: 0 },
+      tieneEnvasesRotos: true,
+      montoEnvasesRotos: 5000,
+      saldoBaseEditado: cliente.deudaAcumulada,
+      deudaBase: cliente.deudaAcumulada,
+      vendio: true,
+      registraVenta: true,
+      items: [{ tipo: "b20", cantidad: 2, precioUnitario: 3500 }],
+      quotaPreview: { excess: 2 },
+      importeVentaHoy: 12000,
+      metodoPagoFinal: "efectivo",
+      pagadoFinal: 12000,
+      notas: "Todo ok",
+    });
+
+    expect(built.ok).toBe(true);
+    expect(built.visita.extrasRotos.b20).toBe(1);
+    expect(built.visita.permanentesRotos.b20).toBe(0);
+
+    let nextState = null;
+    const submitRes = await submitVisit({
+      sale: {
+        vendio: built.visita.vendio,
+        items: built.visita.items,
+        total: built.visita.total,
+        envasesRotos: built.visita.envasesRotos,
+        montoEnvasesRotos: built.visita.montoEnvasesRotos,
+        subscriptionAttribution: built.visita.subscriptionAttribution,
+        freeProductKeys: [],
+      },
+      save: () =>
+        applyDeliveryVisitMutation({
+          state: db,
+          visit: built.visita,
+          mutate: (updated) => {
+            nextState = updated;
+          },
+        }),
+    });
+
+    expect(submitRes.ok).toBe(true);
+    expect(nextState.visitas.some((v) => v.id === built.visita.id)).toBe(true);
+    const ops = collectBatchOperations(db, nextState);
+    expect(ops.some((op) => op.collectionKey === "visitas" && op.id === built.visita.id)).toBe(true);
+    expect(ops.some((op) => op.collectionKey === "clientes" && op.id === cliente.id)).toBe(true);
+  });
+
+  it("bloquea el guardado cuando intenta prestar más envases que los disponibles en camioneta", () => {
+    const db = createFixtureDb();
+    const cliente = db.clientes[0];
+    const blocked = construirVisitaParaGuardar({
+      cliente,
+      stockActivo: true,
+      stockRepartidor: { b20: 1, b12: 0, sifon: 0 },
+      saldoActual: cliente.envasesExtra,
+      permanentes: cliente.envasesPermanentes,
+      extrasPrestados: { b20: 3, b12: 0, sifon: 0 },
+      extrasRetirados: { b20: 0, b12: 0, sifon: 0 },
+      vendio: true,
+      registraVenta: true,
+      items: [{ tipo: "b20", cantidad: 3, precioUnitario: 3500 }],
+      quotaPreview: { excess: 3 },
+      importeVentaHoy: 10500,
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("No hay suficientes");
   });
 });

@@ -26,10 +26,7 @@ import {
   PRODUCTOS_RETORNABLES,
 } from "../constants";
 import {
-  aplicarDeltaEnvases,
   calcularDeltaEnvases,
-  calcularDeltaExtrasCliente,
-  combinarDescuentosPermanentes,
   diaSemanaDeFecha,
   diaSemanaHoy,
   envasesExtraDe,
@@ -92,6 +89,196 @@ import {
 import { Badge, Btn, Card, Field, Input, Sheet, Stepper, Textarea } from "./ui";
 import RemitoFrioCalorSheet from "./RemitoFrioCalorSheet";
 import AvisoAdminSheet from "./AvisoAdminSheet";
+
+export function construirVisitaParaGuardar({
+  cliente,
+  visitaInicial = null,
+  stockActivo = false,
+  stockRepartidor = {},
+  saldoActual = {},
+  permanentes = {},
+  extrasPrestados = {},
+  extrasRetirados = {},
+  envasesRotos = {},
+  tieneEnvasesRotos = false,
+  montoEnvasesRotos = 0,
+  saldoBaseEditado = 0,
+  deudaBase = 0,
+  cobrarDeuda = false,
+  montoDeuda = 0,
+  metodoDeuda = "efectivo",
+  deudaCobradaPrevista = 0,
+  deudaGeneradaPrevista = 0,
+  modoAbono = false,
+  registraVenta = true,
+  vendio = true,
+  items = [],
+  productoAbonoKey = "b20",
+  quotaPreview = { excess: 0 },
+  subscriptionAttributionFinal = null,
+  importeVentaHoy = 0,
+  metodoPagoFinal = "efectivo",
+  pagadoFinal = 0,
+  notas = "",
+  volverSabado = false,
+  fechaVolverSabado = null,
+}) {
+  if (stockActivo) {
+    for (const p of PRODUCTOS_RETORNABLES) {
+      const prestados = Number(extrasPrestados[p.key]) || 0;
+      const retirados = Number(extrasRetirados[p.key]) || 0;
+      const disponible = Number(stockRepartidor?.[p.key]) || 0;
+      const disponibleFinal = disponible + retirados;
+      if (prestados > disponibleFinal) {
+        return {
+          ok: false,
+          error: `No hay suficientes ${p.label} para prestar. La camioneta tiene ${disponible}, retira ${retirados} y estás intentando prestar ${prestados}.`,
+        };
+      }
+    }
+  }
+
+  for (const p of PRODUCTOS_RETORNABLES) {
+    const extraActual = Number(saldoActual[p.key]) || 0;
+    const permanenteActual = Number(permanentes[p.key]) || 0;
+    const totalCliente = extraActual + permanenteActual;
+    const retirados = Number(extrasRetirados[p.key]) || 0;
+    if (retirados > totalCliente) {
+      return {
+        ok: false,
+        error: `${cliente.nombre} tiene ${totalCliente} ${p.label} en total (${extraActual} extra + ${permanenteActual} permanentes). No podés retirar ${retirados}.`,
+      };
+    }
+  }
+
+  const extrasRetiradosSeparados = stockVacio();
+  const permanentesRetiradosSeparados = stockVacio();
+  PRODUCTOS_RETORNABLES.forEach((p) => {
+    const totalRetirado = Number(extrasRetirados[p.key]) || 0;
+    const extraActual = Number(saldoActual[p.key]) || 0;
+    const deExtras = Math.min(totalRetirado, extraActual);
+    const dePermanentes = Math.max(0, totalRetirado - deExtras);
+    extrasRetiradosSeparados[p.key] = deExtras;
+    permanentesRetiradosSeparados[p.key] = dePermanentes;
+  });
+
+  const extrasDisponiblesParaRotos = stockVacio();
+  const permanentesDisponiblesParaRotos = stockVacio();
+  PRODUCTOS_RETORNABLES.forEach((p) => {
+    extrasDisponiblesParaRotos[p.key] = Math.max(
+      0,
+      (Number(saldoActual[p.key]) || 0) -
+        (Number(extrasRetiradosSeparados[p.key]) || 0)
+    );
+    permanentesDisponiblesParaRotos[p.key] = Math.max(
+      0,
+      (Number(permanentes[p.key]) || 0) -
+        (Number(permanentesRetiradosSeparados[p.key]) || 0)
+    );
+  });
+
+  const envasesRotosNorm = normalizarEnvasesRotos(envasesRotos);
+  const {
+    extrasRotos: extrasRotosSeparados,
+    permanentesRotos: permanentesRotosSeparados,
+  } = separarEnvasesRotosDeCliente({
+    rotos: envasesRotosNorm,
+    extrasDisponibles: extrasDisponiblesParaRotos,
+    permanentesDisponibles: permanentesDisponiblesParaRotos,
+  });
+  const montoEnvasesRotosFinal = tieneEnvasesRotos ? montoEnvasesRotos : 0;
+
+  const saldoManualFinal = saldoBaseEditado;
+  const deudaCobradaFinal = deudaCobradaPrevista;
+  const deudaGeneradaFinal = deudaGeneradaPrevista;
+  const montoDeudaSolicitado = cobrarDeuda
+    ? Math.max(0, Number(montoDeuda) || 0)
+    : 0;
+
+  if (montoDeudaSolicitado > saldoManualFinal) {
+    return {
+      ok: false,
+      error: `No podés cobrar ${formatMoney(
+        montoDeudaSolicitado
+      )}. El saldo pendiente actual es ${formatMoney(saldoManualFinal)}.`,
+    };
+  }
+
+  const ajusteDeudaManual = saldoManualFinal - deudaBase;
+
+  const itemsVisita = modoAbono
+    ? registraVenta
+      ? items.map((item) =>
+          item.tipo === productoAbonoKey
+            ? { ...item, cantidad: quotaPreview.excess }
+            : item
+        )
+      : []
+    : vendio
+    ? items.map((item) =>
+        item.tipo === productoAbonoKey
+          ? { ...item, cantidad: quotaPreview.excess }
+          : item
+      )
+    : [];
+
+  const visita = {
+    id: visitaInicial?.id || uid(),
+    clienteId: cliente.id,
+    clienteNombre: cliente.nombre,
+    repartidorId: cliente.repartidorId,
+    fecha: visitaInicial?.fecha || hoyISO(),
+    diaSemana: visitaInicial?.diaSemana || diaSemanaHoy(),
+    vendio: registraVenta,
+    items: itemsVisita,
+    subscriptionAttribution: subscriptionAttributionFinal,
+    extrasPrestados: {
+      b20: Number(extrasPrestados.b20) || 0,
+      b12: Number(extrasPrestados.b12) || 0,
+      sifon: Number(extrasPrestados.sifon) || 0,
+    },
+    extrasRetirados: {
+      b20: Number(extrasRetiradosSeparados.b20) || 0,
+      b12: Number(extrasRetiradosSeparados.b12) || 0,
+      sifon: Number(extrasRetiradosSeparados.sifon) || 0,
+    },
+    permanentesRetirados: {
+      b20: Number(permanentesRetiradosSeparados.b20) || 0,
+      b12: Number(permanentesRetiradosSeparados.b12) || 0,
+      sifon: Number(permanentesRetiradosSeparados.sifon) || 0,
+    },
+    envasesRotos: envasesRotosNorm,
+    extrasRotos: extrasRotosSeparados,
+    permanentesRotos: permanentesRotosSeparados,
+    montoEnvasesRotos: montoEnvasesRotosFinal,
+    total: registraVenta ? importeVentaHoy : 0,
+    metodoPago: registraVenta && importeVentaHoy > 0 ? metodoPagoFinal : null,
+    pagos:
+      registraVenta &&
+      importeVentaHoy > 0 &&
+      metodoPagoFinal !== "deuda" &&
+      pagadoFinal > 0
+        ? { [metodoPagoFinal]: pagadoFinal }
+        : {},
+    deudaGenerada: deudaGeneradaFinal,
+    ajusteDeudaManual,
+    deudaCobrada: deudaCobradaFinal,
+    metodoDeuda: deudaCobradaFinal > 0 ? metodoDeuda : null,
+    notas,
+    volverSabadoFecha: volverSabado ? fechaVolverSabado : null,
+    timestamp: visitaInicial?.timestamp || Date.now(),
+    editadoEl: visitaInicial ? Date.now() : null,
+  };
+
+  if (visita.deudaCobrada) {
+    visita.pagos = {
+      ...visita.pagos,
+      [metodoDeuda]: (visita.pagos[metodoDeuda] || 0) + visita.deudaCobrada,
+    };
+  }
+
+  return { ok: true, visita };
+}
 
 export function MostrarMasClientes({ mostrados, total, onClick }) {
   const restantes = Math.max(0, total - mostrados);
@@ -905,153 +1092,46 @@ export default function VisitaSheet({
   async function guardar() {
     setErrorStock("");
 
-    if (stockActivo) {
-      for (const p of PRODUCTOS_RETORNABLES) {
-        const prestados = Number(extrasPrestados[p.key]) || 0;
-        const retirados = Number(extrasRetirados[p.key]) || 0;
-        const disponible = Number(stockRepartidor?.[p.key]) || 0;
-        const disponibleFinal = disponible + retirados;
-        if (prestados > disponibleFinal) {
-          setErrorStock(
-            `No hay suficientes ${p.label} para prestar. La camioneta tiene ${disponible}, retira ${retirados} y estás intentando prestar ${prestados}.`
-          );
-          return;
-        }
-      }
-    }
-
-    for (const p of PRODUCTOS_RETORNABLES) {
-      const extraActual = Number(saldoActual[p.key]) || 0;
-      const permanenteActual = Number(permanentes[p.key]) || 0;
-      const totalCliente = extraActual + permanenteActual;
-      const retirados = Number(extrasRetirados[p.key]) || 0;
-      if (retirados > totalCliente) {
-        setErrorStock(
-          `${cliente.nombre} tiene ${totalCliente} ${p.label} en total (${extraActual} extra + ${permanenteActual} permanentes). No podés retirar ${retirados}.`
-        );
-        return;
-      }
-    }
-
-    const extrasRetiradosSeparados = stockVacio();
-    const permanentesRetiradosSeparados = stockVacio();
-    PRODUCTOS_RETORNABLES.forEach((p) => {
-      const totalRetirado = Number(extrasRetirados[p.key]) || 0;
-      const extraActual = Number(saldoActual[p.key]) || 0;
-      const saleDeExtras = Math.min(totalRetirado, extraActual);
-      const saleDePermanentes = Math.max(0, totalRetirado - saleDeExtras);
-      extrasRetiradosSeparados[p.key] = saleDeExtras;
-      permanentesRetiradosSeparados[p.key] = saleDePermanentes;
-    });
-
-    const envasesRotosNorm = normalizarEnvasesRotos(envasesRotos);
-    const clienteDespuesDeMovimientos = {
-      ...clienteEfectivo,
-      envasesExtra: aplicarDeltaEnvases(saldoActual, {
-        b20: (Number(extrasPrestados.b20) || 0) - extrasRetiradosSeparados.b20,
-        b12: (Number(extrasPrestados.b12) || 0) - extrasRetiradosSeparados.b12,
-        sifon: (Number(extrasPrestados.sifon) || 0) - extrasRetiradosSeparados.sifon,
-      }),
-      envasesPermanentes: {
-        ...permanentes,
-        b20: Math.max(0, (Number(permanentes.b20) || 0) - permanentesRetiradosSeparados.b20),
-        b12: Math.max(0, (Number(permanentes.b12) || 0) - permanentesRetiradosSeparados.b12),
-        sifon: Math.max(
-          0,
-          (Number(permanentes.sifon) || 0) - permanentesRetiradosSeparados.sifon
-        ),
-      },
-    };
-    const separacionRotos = separarEnvasesRotosDeCliente({
-      cliente: clienteDespuesDeMovimientos,
-      rotos: envasesRotosNorm,
-    });
-    if (!separacionRotos.ok) {
-      setErrorStock(separacionRotos.error);
-      return;
-    }
-    const extrasRotosSeparados = separacionRotos.extrasRotos;
-    const permanentesRotosSeparados = separacionRotos.permanentesRotos;
-    const montoEnvasesRotosFinal = tieneEnvasesRotos ? montoEnvasesRotos : 0;
-
-    if (tieneEnvasesRotos && !(montoEnvasesRotosFinal > 0)) {
-      setErrorStock(
-        "Ingresá un importe mayor a $0 para cobrar los envases rotos o perdidos."
-      );
-      return;
-    }
-
-    const ajusteDeudaManual = saldoBaseEditado - deudaBase;
-    if (cobrarDeuda && (Number(montoDeuda) || 0) > saldoBaseEditado) {
-      setErrorStock("El cobro de deuda no puede superar el saldo pendiente.");
-      return;
-    }
-
-    const deudaCobradaFinal = deudaCobradaPrevista;
-    const deudaGeneradaFinal = deudaGeneradaPrevista;
-    const itemsVisita = !modoAbono
-      ? registraVenta
-        ? items.filter((it) => it.cantidad > 0)
-        : []
-      : vendio
-      ? items.map((item) =>
-          item.tipo === productoAbonoKey
-            ? { ...item, cantidad: quotaPreview.excess }
-            : item
-        )
-      : [];
-
-    const visita = {
-      id: visitaInicial?.id || uid(),
-      clienteId: cliente.id,
-      clienteNombre: cliente.nombre,
-      repartidorId: cliente.repartidorId,
-      fecha: visitaInicial?.fecha || hoyISO(),
-      diaSemana: visitaInicial?.diaSemana || diaSemanaHoy(),
-      vendio: registraVenta,
-      items: itemsVisita,
-      subscriptionAttribution: subscriptionAttributionFinal,
-      extrasPrestados: {
-        b20: Number(extrasPrestados.b20) || 0,
-        b12: Number(extrasPrestados.b12) || 0,
-        sifon: Number(extrasPrestados.sifon) || 0,
-      },
-      extrasRetirados: {
-        b20: Number(extrasRetiradosSeparados.b20) || 0,
-        b12: Number(extrasRetiradosSeparados.b12) || 0,
-        sifon: Number(extrasRetiradosSeparados.sifon) || 0,
-      },
-      permanentesRetirados: {
-        b20: Number(permanentesRetiradosSeparados.b20) || 0,
-        b12: Number(permanentesRetiradosSeparados.b12) || 0,
-        sifon: Number(permanentesRetiradosSeparados.sifon) || 0,
-      },
-      envasesRotos: envasesRotosNorm,
-      extrasRotos: extrasRotosSeparados,
-      permanentesRotos: permanentesRotosSeparados,
-      montoEnvasesRotos: montoEnvasesRotosFinal,
-      total: registraVenta ? importeVentaHoy : 0,
-      metodoPago: registraVenta && importeVentaHoy > 0 ? metodoPagoFinal : null,
-      pagos:
-        registraVenta && importeVentaHoy > 0 && metodoPagoFinal !== "deuda" && pagadoFinal > 0
-          ? { [metodoPagoFinal]: pagadoFinal }
-          : {},
-      deudaGenerada: deudaGeneradaFinal,
-      ajusteDeudaManual,
-      deudaCobrada: deudaCobradaFinal,
-      metodoDeuda: deudaCobradaFinal > 0 ? metodoDeuda : null,
+    const built = construirVisitaParaGuardar({
+      cliente,
+      visitaInicial,
+      stockActivo,
+      stockRepartidor,
+      saldoActual,
+      permanentes,
+      extrasPrestados,
+      extrasRetirados,
+      envasesRotos,
+      tieneEnvasesRotos,
+      montoEnvasesRotos,
+      saldoBaseEditado,
+      deudaBase,
+      cobrarDeuda,
+      montoDeuda,
+      metodoDeuda,
+      deudaCobradaPrevista,
+      deudaGeneradaPrevista,
+      modoAbono,
+      registraVenta,
+      vendio,
+      items,
+      productoAbonoKey,
+      quotaPreview,
+      subscriptionAttributionFinal,
+      importeVentaHoy,
+      metodoPagoFinal,
+      pagadoFinal,
       notas,
-      volverSabadoFecha: volverSabado ? fechaVolverSabado : null,
-      timestamp: visitaInicial?.timestamp || Date.now(),
-      editadoEl: visitaInicial ? Date.now() : null,
-    };
+      volverSabado,
+      fechaVolverSabado,
+    });
 
-    if (visita.deudaCobrada) {
-      visita.pagos = {
-        ...visita.pagos,
-        [metodoDeuda]: (visita.pagos[metodoDeuda] || 0) + visita.deudaCobrada,
-      };
+    if (!built.ok) {
+      setErrorStock(built.error);
+      return;
     }
+
+    const { visita } = built;
 
     const result = await submitVisit({
       sale: {
