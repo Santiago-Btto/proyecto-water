@@ -127,6 +127,7 @@ import {
   ubicarClienteEnDia,
 } from "../dayRouteOrdering";
 import {
+  APP_VARIANT,
   APP_VERSION,
 } from "../appVersion";
 import {
@@ -152,6 +153,7 @@ import { Badge, Btn, Card, EmptyState, Field, Input, Meter, Screen, Sheet, TopBa
 import { getClientDebtAging, getInactiveClients } from "../clientDeliveryInsights";
 import ClienteForm from "./ClienteForm";
 import ClienteHistorial from "./ClienteHistorial";
+import RecuperarRepartidoresCard from "./RecuperarRepartidoresCard";
 import VisitaSheet, { MostrarMasClientes } from "./VisitaSheet";
 
 function AdminSuscripciones({ db, mutate }) {
@@ -308,6 +310,11 @@ export default function AdminApp({
         }
       />
       <div className="app-content flex-1 overflow-y-auto px-4 py-4">
+        <RecuperarRepartidoresCard
+          db={db}
+          mutate={mutate}
+          defaultDriverName={APP_VARIANT === "agua-lukas" ? "Lucas" : "Marcos"}
+        />
         {tab === "inicio" && <AdminDashboard db={db} mutate={mutate} />}
         {tab === "estadisticas" && <AdminEstadisticas db={db} />}
         {tab === "clientes" && <AdminClientes db={db} mutate={mutate} />}
@@ -4551,6 +4558,10 @@ function AdminAjustes({ db, mutate }) {
   const [pinActual, setPinActual] = useState("");
   const [pinNuevo, setPinNuevo] = useState("");
   const [pinMsg, setPinMsg] = useState("");
+
+  useEffect(() => {
+    setPrecios(db.config.precios);
+  }, [db.config.precios]);
 
   function abrirConfirmarEliminarRepartidor(r) {
     const otro = (db.config.repartidores || []).find((item) => item.id !== r.id);

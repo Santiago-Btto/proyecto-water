@@ -6,6 +6,7 @@ import AdminApp from "./components/AdminApp";
 import RepartidorApp, { guardarClienteDeRepartidor } from "./components/RepartidorApp";
 import ClienteForm from "./components/ClienteForm";
 import ClienteHistorial from "./components/ClienteHistorial";
+import RecuperarRepartidoresCard from "./components/RecuperarRepartidoresCard";
 import VisitaSheet, { ClienteVisitaCard, construirVisitaParaGuardar } from "./components/VisitaSheet";
 import { DEFAULT_CONFIG } from "./constants";
 import { applyDeliveryVisitMutation, submitVisit } from "./operationalIntegrity";
@@ -238,6 +239,23 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     expect(updateHtml).toContain("Actualización obligatoria");
     expect(updateHtml).toContain("1.0.19");
     expect(updateHtml).toContain("Actualizar ahora");
+
+    const dbSinRep = {
+      ...db,
+      stock: [{ id: "rep-1", b20: 8, b12: 2, sifon: 5, esqueletos: 1 }],
+      config: { ...DEFAULT_CONFIG, repartidores: [] },
+    };
+    const recHtml = renderToStaticMarkup(
+      <RecuperarRepartidoresCard
+        db={dbSinRep}
+        mutate={() => {}}
+        defaultDriverName="Marcos"
+      />
+    );
+    expect(recHtml).toContain("Recuperación de perfiles y ajustes");
+    expect(recHtml).toContain("Marcos");
+    expect(recHtml).toContain("Restaurar estos precios");
+    expect(recHtml).toContain("Activar stock");
 
     const adminTabs = [
       { tab: "inicio", text: "Plata en la calle" },

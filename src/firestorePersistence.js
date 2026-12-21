@@ -1,4 +1,5 @@
 import {
+  FieldPath,
   collection,
   deleteDoc,
   doc,
@@ -6,6 +7,7 @@ import {
   getDocs,
   onSnapshot,
   setDoc,
+  updateDoc,
   writeBatch,
 } from "firebase/firestore";
 import { COLLECTION, firestore } from "./firebaseConfig";
@@ -181,12 +183,55 @@ export function subscribeConfigDoc(fallback, onData, onError) {
   const ref = doc(firestore, COLLECTION, "config");
   return onSnapshot(
     ref,
-    (snap) => onData(snap.exists() ? snap.data().value : fallback),
+    (snap) => {
+      const fromCache = Boolean(snap.metadata?.fromCache);
+      const online =
+        typeof navigator === "undefined" || navigator.onLine !== false;
+      if (!snap.exists() && fromCache && online) {
+        return;
+      }
+      onData(snap.exists() ? snap.data().value : fallback, {
+        exists: snap.exists(),
+        fromCache,
+      });
+    },
     (err) => {
       console.error("Error escuchando config", err);
       onError && onError(err);
     }
   );
+}
+
+/**
+ * Actualiza únicamente `value.minAppVersions.<variant>` en Firestore sin tocar
+ * ni sobrescribir el resto de `config` (`repartidores`, `adminPin`, `precios`, etc.).
+ */
+export async function updateMinAppVersionField({
+  firestoreDb = firestore,
+  docFn = doc,
+  updateDocFn = updateDoc,
+  fieldPathCtor = FieldPath,
+  collectionPrefix = COLLECTION,
+  variant,
+  version,
+} = {}) {
+  if (!variant || !version) return false;
+  try {
+    const ref = docFn(firestoreDb, collectionPrefix, "config");
+    await updateDocFn(
+      ref,
+      new fieldPathCtor("value", "minAppVersions", variant),
+      version
+    );
+    return true;
+  } catch (error) {
+    console.error("Error publicando versión mínima", error);
+    return false;
+  }
+}
+
+export function publishMinAppVersion(variant, version) {
+  return updateMinAppVersionField({ variant, version });
 }
 
 export async function setConfigDoc(value) {
