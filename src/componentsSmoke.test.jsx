@@ -205,6 +205,9 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
     expect(sheetHtml).toContain("Saldo pendiente");
     expect(sheetHtml).toContain("hace 7 días");
     expect(sheetHtml).toContain("Deuda anterior");
+    expect(sheetHtml).toContain('inputMode="numeric"');
+    expect(sheetHtml).toContain('pattern="[0-9]*"');
+    expect(sheetHtml).toContain('aria-label="Sifón"');
   });
 
   it("renderiza ClienteHistorial, todas las pestañas de AdminApp y vistas de RepartidorApp", () => {

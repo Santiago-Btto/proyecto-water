@@ -1,7 +1,12 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Droplet, Minus, Plus, X } from "lucide-react";
 import { C, DIAS } from "../constants";
 import { APP_VERSION } from "../appVersion";
+import {
+  formatStepperDisplayValue,
+  parseStepperTypedInput,
+  resolveStepperBlurValue,
+} from "../stepperInput";
 
 export function Screen({ children }) {
   return (
@@ -190,13 +195,80 @@ export function DayPills({ value, onChange }) {
   );
 }
 
-export function Stepper({ value, onChange, min = 0 }) {
+export function Stepper({
+  value,
+  onChange,
+  min = 0,
+  maxDigits = 4,
+  label = "Cantidad",
+}) {
+  const numericValue = Math.max(min, Number(value) || 0);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(() =>
+    formatStepperDisplayValue(numericValue, min)
+  );
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(formatStepperDisplayValue(numericValue, min));
+    }
+  }, [numericValue, min, editing]);
+
+  function commitButtonDelta(delta) {
+    setEditing(false);
+    onChange(Math.max(min, numericValue + delta));
+  }
+
+  function handleFocus(e) {
+    setEditing(true);
+    if (numericValue === 0) {
+      setDraft("");
+      return;
+    }
+    setDraft(String(numericValue));
+    const inputEl = e.currentTarget;
+    setTimeout(() => {
+      try {
+        inputEl?.select?.();
+      } catch {
+        // Algunos navegadores móviles bloquean select() tras enfocar.
+      }
+    }, 0);
+  }
+
+  function handleChange(e) {
+    const parsed = parseStepperTypedInput(e.target.value, {
+      min,
+      maxDigits,
+    });
+    setDraft(parsed.displayText);
+    if (parsed.isEmpty) {
+      onChange(min);
+    } else if (parsed.numericValue !== null) {
+      onChange(parsed.numericValue);
+    }
+  }
+
+  function handleBlur() {
+    const finalValue = resolveStepperBlurValue({
+      draft,
+      value: numericValue,
+      min,
+    });
+    setEditing(false);
+    setDraft(String(finalValue));
+    if (finalValue !== numericValue) {
+      onChange(finalValue);
+    }
+  }
+
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5">
       <button
         type="button"
-        onClick={() => onChange(Math.max(min, value - 1))}
-        className="w-8 h-8 rounded-lg flex items-center justify-center font-bold"
+        onClick={() => commitButtonDelta(-1)}
+        aria-label={`Restar ${label}`}
+        className="w-8 h-8 rounded-lg flex items-center justify-center font-bold flex-shrink-0"
         style={{
           background: C.bg,
           border: `1px solid ${C.border}`,
@@ -205,11 +277,37 @@ export function Stepper({ value, onChange, min = 0 }) {
       >
         <Minus size={14} />
       </button>
-      <div className="w-8 text-center font-mono font-bold text-sm">{value}</div>
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        autoComplete="off"
+        enterKeyHint="done"
+        maxLength={maxDigits}
+        aria-label={label}
+        placeholder={String(min)}
+        value={editing ? draft : formatStepperDisplayValue(numericValue, min)}
+        onFocus={handleFocus}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
+        className="w-12 h-8 text-center font-mono font-bold text-sm rounded-lg outline-none tabular-nums"
+        style={{
+          background: editing ? C.surface : C.bg,
+          border: `1px solid ${editing ? C.primary : C.border}`,
+          color: C.ink,
+        }}
+      />
       <button
         type="button"
-        onClick={() => onChange(value + 1)}
-        className="w-8 h-8 rounded-lg flex items-center justify-center font-bold"
+        onClick={() => commitButtonDelta(1)}
+        aria-label={`Sumar ${label}`}
+        className="w-8 h-8 rounded-lg flex items-center justify-center font-bold flex-shrink-0"
         style={{ background: C.primary, color: "#fff" }}
       >
         <Plus size={14} />

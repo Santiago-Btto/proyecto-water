@@ -1825,6 +1825,7 @@ useEffect(() => {
 
                     <Stepper
                       value={cant}
+                      label={p.label}
                       onChange={(v) =>
                         actualizarCantidad(idx, v)
                       }
@@ -2368,6 +2369,7 @@ useEffect(() => {
                   <div className="flex justify-center">
                     <Stepper
                       value={prestados}
+                      label={`Prestó ${p.label}`}
                       onChange={(v) =>
                         cambiarExtraPrestado(
                           p.key,
@@ -2389,6 +2391,7 @@ useEffect(() => {
                   <div className="flex justify-center">
                     <Stepper
                       value={retirados}
+                      label={`Retiró ${p.label}`}
                       onChange={(v) =>
                         cambiarExtraRetirado(
                           p.key,
