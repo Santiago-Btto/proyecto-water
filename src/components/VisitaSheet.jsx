@@ -1922,6 +1922,7 @@ export default function VisitaSheet({
 
                     <Stepper
                       value={cant}
+                      label={p.label}
                       onChange={(v) => actualizarCantidad(idx, v)}
                     />
                   </div>
@@ -2452,6 +2453,7 @@ export default function VisitaSheet({
                         <div className="flex justify-center">
                           <Stepper
                             value={prestados}
+                            label={`Prestó ${p.label}`}
                             onChange={(v) => cambiarExtraPrestado(p.key, v)}
                           />
                         </div>
@@ -2467,6 +2469,7 @@ export default function VisitaSheet({
                         <div className="flex justify-center">
                           <Stepper
                             value={retirados}
+                            label={`Retiró ${p.label}`}
                             onChange={(v) => cambiarExtraRetirado(p.key, v)}
                           />
                         </div>
@@ -2517,6 +2520,7 @@ export default function VisitaSheet({
                       </div>
                       <Stepper
                         value={cantRota}
+                        label={`Roto ${p.label}`}
                         onChange={(v) => cambiarEnvaseRoto(p.key, v)}
                       />
                     </div>
