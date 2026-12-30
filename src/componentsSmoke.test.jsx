@@ -281,6 +281,12 @@ describe("SSR renderizado de componentes modulares e insights", () => {
         <AdminApp db={db} mutate={() => {}} onLogout={() => {}} offline={false} initialTab={tab} />
       );
       expect(html).toContain("Administrador");
+      if (tab === "ajustes") {
+        expect(html).toContain("Tamaño de letra");
+        expect(html).toContain("Normal");
+        expect(html).toContain("Grande");
+        expect(html).toContain("Muy grande");
+      }
     }
 
     for (const vista of ["inicio", "clientes", "recorrido"]) {

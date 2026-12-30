@@ -71,6 +71,10 @@ import {
 } from "../utils/formatters";
 import { APP_VARIANT, APP_VERSION } from "../appVersion";
 import {
+  FONT_SIZE_OPTIONS,
+  normalizeFontSizePreference,
+} from "../fontSizePreference";
+import {
   applyDeliveryVisitMutation,
   deleteClientGuard,
   deleteClientMutation,
@@ -5298,6 +5302,15 @@ function AdminAjustes({ db, mutate }) {
     mutate(next);
   }
 
+  function cambiarTamanoLetra(tamanoLetra) {
+    const next = clone(db);
+    next.config.tamanoLetra = normalizeFontSizePreference(
+      tamanoLetra,
+      APP_VARIANT
+    );
+    mutate(next);
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -5368,6 +5381,39 @@ function AdminAjustes({ db, mutate }) {
           <div className="flex gap-2 mt-2">
             <Input value={nuevoRep} onChange={(e) => setNuevoRep(e.target.value)} placeholder="Nombre del repartidor" />
             <Btn onClick={agregarRepartidor} icon={Plus}>Agregar</Btn>
+          </div>
+        </Card>
+      </div>
+
+      <div>
+        <div className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: C.muted }}>Tamaño de letra</div>
+        <Card>
+          <div className="text-xs mb-3" style={{ color: C.muted }}>
+            Ajusta el tamaño del texto en toda la aplicación (administrador y repartidores).
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {FONT_SIZE_OPTIONS.map((opt) => {
+              const actual = normalizeFontSizePreference(
+                db.config.tamanoLetra,
+                APP_VARIANT
+              );
+              const activo = actual === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => cambiarTamanoLetra(opt.key)}
+                  className="rounded-xl px-2.5 py-2.5 text-xs font-bold"
+                  style={{
+                    background: activo ? C.primary : C.soft,
+                    color: activo ? "#fff" : C.ink,
+                    border: `1px solid ${activo ? C.primary : C.border}`,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </Card>
       </div>
