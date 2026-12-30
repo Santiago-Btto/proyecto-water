@@ -7,8 +7,8 @@ import {
 } from "./appVersion";
 
 describe("versión y variante de la aplicación", () => {
-  it("identifica esta publicación como Oeste Argentino v1.0.0", () => {
-    expect(APP_VERSION).toBe("1.0.0");
+  it("identifica esta publicación como Oeste Argentino v1.0.1", () => {
+    expect(APP_VERSION).toBe("1.0.1");
     expect(APP_VARIANT).toBe("oeste-argentino");
     expect(APP_BRAND_NAME).toBe("Oeste Argentino");
     expect(APP_DEFAULT_DRIVER_NAME).toBe("Cristian");
