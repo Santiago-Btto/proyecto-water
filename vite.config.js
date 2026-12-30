@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
-import { APP_VARIANT, APP_VERSION } from "./src/appVersion.js";
+import { APP_BRAND_NAME, APP_VARIANT, APP_VERSION } from "./src/appVersion.js";
 
 function versionManifestPlugin() {
   const payload = JSON.stringify(
@@ -52,8 +52,8 @@ export default defineConfig({
         ],
       },
       manifest: {
-        name: "Reparto de Agua",
-        short_name: "Reparto Agua",
+        name: `${APP_BRAND_NAME} · Reparto de Agua`,
+        short_name: APP_BRAND_NAME,
         description: "Gestión de reparto de agua: clientes, recorridos, envases y caja.",
         theme_color: "#082C38",
         background_color: "#F2F8F9",

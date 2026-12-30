@@ -42,6 +42,7 @@ import {
   getClientDebtAging,
   getClientExtraContainersAging,
 } from "../clientDeliveryInsights";
+import { APP_BRAND_NAME } from "../appVersion";
 import { Badge, Btn, Card, EmptyState } from "./ui";
 import RemitoFrioCalorSheet from "./RemitoFrioCalorSheet";
 import AvisoAdminSheet from "./AvisoAdminSheet";
@@ -532,7 +533,7 @@ export default function ClienteHistorial({
         <RemitoFrioCalorSheet
           cliente={cliente}
           subscription={currentSubscription}
-          repartidorNombre={rep?.nombre || "Agua Lukas"}
+          repartidorNombre={rep?.nombre || APP_BRAND_NAME}
           onClose={() => setMostrarRemitoFC(false)}
         />
       )}

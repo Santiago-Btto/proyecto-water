@@ -145,6 +145,7 @@ describe("SSR renderizado de componentes modulares e insights", () => {
     const db = createFixtureDb();
     const loginHtml = renderToStaticMarkup(<LoginGate onLogin={async () => ({ ok: true })} />);
     expect(loginHtml).toContain("Reparto de Agua");
+    expect(loginHtml).toContain("Oeste Argentino");
 
     const pickerHtml = renderToStaticMarkup(
       <ProfileSelect
@@ -155,6 +156,7 @@ describe("SSR renderizado de componentes modulares e insights", () => {
         onSignOut={() => {}}
       />
     );
+    expect(pickerHtml).toContain("Oeste Argentino");
     expect(pickerHtml).toContain("Lucas");
     expect(pickerHtml).toContain("Administrador");
 

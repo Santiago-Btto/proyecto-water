@@ -88,6 +88,10 @@ describe("remito de entrega y firma para máquina frío/calor", () => {
       cliente,
       fecha: "2026-11-24",
     });
+    expect(remitoSinFirma.repartidorNombre).toBe("Oeste Argentino");
+    expect(buildRemitoWhatsAppMessage({ ...remitoSinFirma, repartidorNombre: "" })).toContain(
+      "Repartidor: Oeste Argentino"
+    );
     const htmlSinFirma = buildRemitoPrintableHtml(remitoSinFirma);
     expect(htmlSinFirma).not.toContain("<img");
     expect(htmlSinFirma).toContain("Firma en conformidad");

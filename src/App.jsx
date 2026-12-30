@@ -28,7 +28,7 @@ import {
   serializarPerfilActivo,
 } from "./authAccess";
 import { PERSISTENCIA_SESION } from "./authSessionPersistence";
-import { APP_VARIANT, APP_VERSION } from "./appVersion";
+import { APP_BRAND_NAME, APP_VARIANT, APP_VERSION } from "./appVersion";
 import {
   buildUpdatedMinAppVersionsConfig,
   consumeAutoReloadAllowance,
@@ -215,7 +215,13 @@ export function ProfileSelect({
           <div className="font-extrabold text-2xl tracking-tight">
             Reparto de Agua
           </div>
-          <div className="text-xs" style={{ color: C.muted }}>
+          <div
+            className="text-xs font-extrabold uppercase tracking-wider mt-0.5"
+            style={{ color: C.primary }}
+          >
+            {APP_BRAND_NAME}
+          </div>
+          <div className="text-xs mt-1" style={{ color: C.muted }}>
             Elegí tu perfil para continuar
           </div>
         </div>
@@ -351,6 +357,12 @@ export function LoginGate({ onLogin }) {
           </div>
           <div className="font-extrabold text-2xl tracking-tight">
             Reparto de Agua
+          </div>
+          <div
+            className="text-xs font-extrabold uppercase tracking-wider mt-0.5"
+            style={{ color: C.primary }}
+          >
+            {APP_BRAND_NAME}
           </div>
           <div className="text-xs text-center mt-1" style={{ color: C.muted }}>
             Ingresá con la cuenta del negocio para elegir un perfil.

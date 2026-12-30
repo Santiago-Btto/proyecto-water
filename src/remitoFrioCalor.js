@@ -1,3 +1,5 @@
+import { APP_BRAND_NAME } from "./appVersion";
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -87,7 +89,7 @@ export function createRemitoFrioCalor({
     clienteNombre: cliente?.nombre || "Cliente",
     clienteDireccion: direccionCompleta || "Sin dirección",
     clienteTelefono: cliente?.telefono || "",
-    repartidorNombre: repartidorNombre || "Agua Lukas",
+    repartidorNombre: repartidorNombre || APP_BRAND_NAME,
     detalleEquipo: String(detalleEquipo || "Dispenser Frío/Calor en comodato").trim(),
     cantidadBidones20L: Math.max(0, Number(cantidadBidones20L) || 0),
     planNombre,
@@ -105,7 +107,7 @@ export function buildRemitoWhatsAppMessage(remito = {}) {
     `Fecha: ${remito.fechaLegible || formatFechaLegible(remito.fecha)}`,
     `Cliente: ${remito.clienteNombre || "—"}`,
     `Dirección: ${remito.clienteDireccion || "—"}`,
-    `Repartidor: ${remito.repartidorNombre || "Agua Lukas"}`,
+    `Repartidor: ${remito.repartidorNombre || APP_BRAND_NAME}`,
     `Equipo / Servicio: ${remito.detalleEquipo || "Dispenser Frío/Calor"}`,
     `Plan / Abono: ${remito.planNombre || "—"}`,
   ];
@@ -264,7 +266,7 @@ export function buildRemitoPrintableHtml(remito = {}) {
   <div class="sheet">
     <div class="header">
       <div>
-        <div class="brand">REPARTO DE AGUA · FRÍO/CALOR</div>
+        <div class="brand">${escapeHtml(APP_BRAND_NAME.toUpperCase())} · REPARTO DE AGUA · FRÍO/CALOR</div>
         <div class="subtitle">REMITO DE ENTREGA Y CONFORMIDAD</div>
       </div>
       <div class="meta">

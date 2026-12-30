@@ -69,7 +69,12 @@ import {
   urlGoogleMaps,
   urlWhatsApp,
 } from "../utils/formatters";
-import { APP_VARIANT, APP_VERSION } from "../appVersion";
+import {
+  APP_BRAND_NAME,
+  APP_DEFAULT_DRIVER_NAME,
+  APP_VARIANT,
+  APP_VERSION,
+} from "../appVersion";
 import {
   applyDeliveryVisitMutation,
   deleteClientGuard,
@@ -563,7 +568,7 @@ function AdminSuscripciones({ db, mutate }) {
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => setRemitoTarget({ client, subscription: current, repartidorNombre: rep?.nombre || "Agua Lukas" })}
+              onClick={() => setRemitoTarget({ client, subscription: current, repartidorNombre: rep?.nombre || APP_BRAND_NAME })}
               className="px-2.5 py-1 rounded-lg text-[11px] font-bold"
               style={{ background: C.accentSoft, color: C.primary }}
             >
@@ -762,7 +767,7 @@ export default function AdminApp({ db, mutate, onLogout, offline, initialTab = "
         <RecuperarRepartidoresCard
           db={db}
           mutate={mutate}
-          defaultDriverName={APP_VARIANT === "agua-lukas" ? "Lucas" : "Marcos"}
+          defaultDriverName={APP_DEFAULT_DRIVER_NAME}
         />
         {tab === "inicio" && (
           <AdminDashboard
@@ -2425,7 +2430,7 @@ function AdminEstadisticas({ db }) {
 
   function descargarPdfUnaPagina() {
     const html = buildMonthlyStatsPrintableHtml(stats, {
-      businessName: "Agua Lukas",
+      businessName: APP_BRAND_NAME,
     });
     const win = window.open("", "_blank");
     if (win && win.document) {

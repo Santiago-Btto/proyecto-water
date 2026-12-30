@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Download, MessageCircle } from "lucide-react";
+import { APP_BRAND_NAME } from "../appVersion";
 import { C } from "../constants";
 import { hoyISO, urlWhatsApp } from "../utils/formatters";
 import { Btn, Card, Field, Input, Sheet, Textarea } from "./ui";
@@ -121,7 +122,7 @@ export default function RemitoFrioCalorSheet({
   cliente,
   subscription = null,
   visita = null,
-  repartidorNombre = "Agua Lukas",
+  repartidorNombre = APP_BRAND_NAME,
   cantidadInicialBidones = 0,
   montoInicial = 0,
   onClose,
