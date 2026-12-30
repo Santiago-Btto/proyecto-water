@@ -304,6 +304,12 @@ describe("SSR renderizado de componentes modulares e insights (main)", () => {
       );
       expect(html).toContain("Administrador");
       expect(html).toContain(text);
+      if (tab === "ajustes") {
+        expect(html).toContain("Tamaño de letra");
+        expect(html).toContain("Normal");
+        expect(html).toContain("Grande");
+        expect(html).toContain("Muy grande");
+      }
     }
 
     const repViews = [

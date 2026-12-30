@@ -28,6 +28,11 @@ import {
 import { PERSISTENCIA_SESION } from "./authSessionPersistence";
 import { APP_VARIANT, APP_VERSION } from "./appVersion";
 import {
+  applyFontSizeToDocument,
+  readCachedFontSize,
+  resolveEffectiveFontSize,
+} from "./fontSizePreference";
+import {
   buildUpdatedMinAppVersionsConfig,
   consumeAutoReloadAllowance,
   fetchPublishedVersion,
@@ -525,6 +530,18 @@ export default function App() {
     setDb(nextDb);
     commitStateChangesBatch(prevDb, nextDb);
   }, []);
+
+  useEffect(() => {
+    const effectiveFontSize = resolveEffectiveFontSize({
+      configValue: dbLoaded ? db.config?.tamanoLetra : undefined,
+      cachedValue: readCachedFontSize(),
+      variant: APP_VARIANT,
+    });
+    applyFontSizeToDocument(effectiveFontSize, {
+      variant: APP_VARIANT,
+      persist: dbLoaded,
+    });
+  }, [dbLoaded, db.config?.tamanoLetra]);
 
   useEffect(() => {
     function verificarCambioDeMes() {
